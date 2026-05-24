@@ -1,69 +1,51 @@
-﻿# KnowFlow 设计文档索引
+﻿# KnowFlow v1 Specs Index
 
 Status: Accepted
-Last Updated: 2026-05-22
+Last Updated: 2026-05-24
 Owner: KnowFlow
 
 ## 目的
 
-本文档用于维护 KnowFlow v1 的设计文档目录、当前状态，以及已过期文档的追溯记录。
+本文维护 KnowFlow v1 正式 spec 目录。旧版设计已备份到 `docs_legacy_2026-05-23/`，当前 specs 只描述最新 v1 基线。
 
-## 当前 Spec
+## 文档结构
 
-| 文档 | 状态 | 说明 |
-|---|---|---|
-| [01 产品定位](01_product_positioning.md) | Accepted | KnowFlow 的产品定位和核心价值。 |
-| [02 v1 范围](02_v1_scope.md) | Accepted | v1 的交付边界和核心流程。 |
-| [03 模块边界](03_module_boundaries.md) | Accepted | 后端核心模块职责。 |
-| [04 数据结构](04_data_structures.md) | Accepted | 核心 schema 和持久化对象。 |
-| [05 API 设计](05_api_design.md) | Accepted | FastAPI 接口边界。 |
-| [06 前端页面](06_frontend_pages.md) | Accepted | Vue 前端信息架构。 |
-| [07 评估与 Pareto](07_evaluation_and_pareto.md) | Accepted | Ragas-first 评估和优化视图。 |
-| [08 配置管理](08_configuration_management.md) | Accepted | 配置文件组织和运行配置。 |
-| [09 明确不做事项](09_out_of_scope.md) | Accepted | v1 明确排除的范围。 |
-| [10 存储与持久化](10_storage_persistence.md) | Accepted | v1 数据、索引、Trace 和评估结果的持久化边界。 |
-| [11 检索设计](11_retrieval_design.md) | Accepted | Hybrid retrieval、权限过滤、权威排序和上下文选择规则。 |
-| [12 错误处理](12_error_handling.md) | Accepted | 错误分类、重试、兜底、熔断和失败记录规则。 |
-| [13 技术选型](13_technical_stack.md) | Accepted | v1 技术栈选择、使用边界和不采用方案。 |
+| 文档 | 说明 |
+|---|---|
+| [01 Overall Spec](01_overall_spec.md) | 全局目标、边界、闭环、验收标准。 |
+| [02 Config](02_config.md) | RuntimeConfig、prompt registry、配置边界。 |
+| [03 Knowledge Base](03_knowledge_base.md) | `knowledge_base/`、`documents.json`、文档维护动作。 |
+| [04 Indexing](04_indexing.md) | 文档到 Chroma / BM25 的索引构建与更新。 |
+| [05 Retrieval](05_retrieval.md) | Retriever 策略、metadata filter、candidate nodes。 |
+| [06 Runtime RAG](06_runtime_rag.md) | 问答主流程、response type、structured output、citations。 |
+| [07 Ask API](07_ask_api.md) | `/api/ask`、SSE、Ask request 最小状态。 |
+| [08 Phoenix Integration](08_phoenix_integration.md) | Phoenix / OpenInference 接入边界。 |
+| [09 Evaluation](09_evaluation.md) | Ragas dataset、Phoenix dataset、run_experiment、evaluators。 |
+| [10 Frontend](10_frontend.md) | Ask 页面 MVP 和 Phoenix 外链。 |
+| [11 Storage and Errors](11_storage_and_errors.md) | 本地存储、版本控制边界、错误类型。 |
 
-## 架构决策
+## 模块依赖原则
 
-| ADR | 状态 | 说明 |
-|---|---|---|
-| [ADR-0001 FastAPI 与 Vue](../decisions/ADR-0001-fastapi-vue.md) | Accepted | 后端与前端基线技术选择。 |
-| [ADR-0002 Ragas-first 评估](../decisions/ADR-0002-ragas-first-evaluation.md) | Accepted | v1 评估方案。 |
+```text
+Frontend -> Ask API -> Runtime RAG -> Retrieval -> Index Storage
+                         |
+                         v
+                    Phoenix Integration
 
-## 已归档 Spec
+Evaluation -> Runtime RAG
+Evaluation -> Phoenix Integration
 
-暂无已归档 spec。
+Indexing -> Knowledge Base
+Indexing -> Index Storage
+```
 
-## 已归档 ADR
+任何 spec 不得引入以下反向依赖：
 
-暂无已归档 ADR。
-
-## 文档生命周期
-
-文档状态：
-
-- `Draft`：草稿，仍在讨论，不能作为最终实现依据。
-- `Accepted`：已确认，可作为当前实现依据。
-- `Revising`：正在修改中，修改完成前不要直接按当前版本实现。
-- `Superseded`：已被其他文档替代，并移入 `docs/archive/`。
-
-当文档被替代时：
-
-- 将 `Status` 标记为 `Superseded`。
-- 增加 `Superseded By`。
-- 增加 `Superseded At`。
-- 增加 `Supersession Note`。
-- spec 移动到 `docs/archive/specs/`。
-- ADR 移动到 `docs/archive/decisions/`。
-- 在本文档中记录归档信息。
-
-## 变更记录
-
-- 2026-05-22: 增加技术选型 spec。
-- 2026-05-22: 增加错误处理 spec。
-- 2026-05-22: 增加检索设计 spec。
-- 2026-05-22: 增加存储与持久化 spec。
-- 2026-05-21: 初始化设计文档索引。
+```text
+Retrieval -> Runtime RAG
+Indexing -> Ask API
+Knowledge Base -> Indexing
+Phoenix Integration -> Runtime RAG
+Frontend -> Phoenix SDK
+Evaluation -> Ask API
+```

@@ -1,174 +1,210 @@
-# KnowFlow Architecture
+﻿# KnowFlow v1 Architecture
 
 Status: Accepted
-Last Updated: 2026-05-22
+Last Updated: 2026-05-24
 Owner: KnowFlow
 
 ## 目的
 
-本文档是 KnowFlow v1 的工程架构总览。它用于快速说明系统分层、模块协作、数据流、API 边界和配置方式。
+本文定义 KnowFlow v1 的系统架构、模块划分、依赖方向和关键数据流。更细的模块约束见 [specs](specs/00_index.md)。
 
-详细 schema、接口和页面细节以 `docs/specs/` 中的分板块 spec 为准。
+## 架构原则
 
-## 技术基线
+- 白盒优先：RAG 调用过程必须可拆解、可追踪、可评估。
+- 单一 Runtime RAG：Ask 和 Phoenix Experiment task 必须复用同一套 RAG 行为。
+- 配置驱动：运行行为由 `configs/config.yaml` 控制，不引入多个 pipeline registry。
+- Phoenix 优先：Trace、Dataset、Experiment、Evaluator result 交给 Phoenix。
+- 本地最小化：KnowFlow 本地只保存知识库资产、索引和 Ask request 最小状态。
+- 边界清晰：Retriever 不生成答案，Ask API 不直接操作 Retriever，Phoenix Integration 不承载业务逻辑。
 
-已确认：
+## 总体数据流
 
-- 后端：FastAPI
-- 前端：Vue
-
-暂未确认：
-
-- 向量库
-- 全文检索实现
-- 存储后端
-- 图表库
-- 实验追踪/观测工具
-- 部署方案
-
-相关 ADR：
-
-- [ADR-0001: 使用 FastAPI 与 Vue](decisions/ADR-0001-fastapi-vue.md)
-- [ADR-0002: v1 使用 Ragas-first 评估](decisions/ADR-0002-ragas-first-evaluation.md)
-
-## 系统模块
-
-v1 后端模块链路：
+### Indexing Pipeline
 
 ```text
-Document Loader
--> Chunker / Indexer
--> Retriever
--> Authority Ranker
--> Context Builder
--> Answer & Citation Generator
--> Trace Store
--> Ragas Evaluator
+Knowledge Base
+  -> Loader
+  -> LlamaIndex NodeParser / Chunker
+  -> Embedding
+  -> Chroma
+  -> BM25
 ```
 
-模块详细职责见：[模块边界](specs/03_module_boundaries.md)。
-
-## 核心数据流
-
-Ask 数据流：
+### Runtime Pipeline
 
 ```text
-POST /api/ask
--> 读取 question 和 user_role
--> 检索候选 chunks
--> 应用角色权限、版本和权威排序
--> 构建 prompt context
--> 调用 LLM structured output
--> 生成 AnswerOutput
--> 保存 Trace
--> 返回 AnswerOutput + trace_id
+Question
+  -> Retriever Strategy
+  -> Candidate Nodes
+  -> Top-N Context Selection
+  -> Context Builder
+  -> LLM structured output
+  -> Backend Answer / Citations Assembly
+  -> Phoenix Trace
 ```
 
-Evaluate 数据流：
+### Evaluation Pipeline
 
 ```text
-POST /api/evaluation-runs
--> 读取 dataset 和 config_preset
--> 对每条 golden case 执行 Ask 链路
--> 保存每条 Trace
--> 使用 Ragas 评估 answer/context/reference
--> 保存 EvaluationCaseResult
--> 汇总 EvaluationRun metrics
+knowledge_base/ragas_dataset.csv
+  -> Phoenix Dataset
+  -> Phoenix run_experiment
+  -> Runtime RAG task
+  -> Ragas evaluators
+  -> Phoenix Experiment result
 ```
 
-## 数据关系
+## 模块划分
 
-核心关系：
+v1 按 9 个业务模块和 1 个横切规范组织：
+
+1. Config
+2. Knowledge Base
+3. Indexing
+4. Retrieval
+5. Runtime RAG
+6. Ask API
+7. Phoenix Integration
+8. Evaluation
+9. Frontend
+10. Storage and Errors
+
+`Storage and Errors` 不是独立业务模块，而是本地存储、错误类型和返回契约的横切规范。
+
+## 依赖方向
+
+允许的主要依赖：
 
 ```text
-1 个 EvaluationRun
-  -> N 个 EvaluationCaseResult
-      -> 每个 EvaluationCaseResult 对应 1 个 Trace
+Frontend -> Ask API -> Runtime RAG -> Retrieval -> Index Storage
+                         |
+                         v
+                    Phoenix Integration
+
+Evaluation -> Runtime RAG
+Evaluation -> Phoenix Integration
+
+Indexing -> Knowledge Base
+Indexing -> Index Storage
+
+Runtime RAG -> Config
+Indexing -> Config
+Evaluation -> Config
+Ask API -> Config
 ```
 
-职责边界：
-
-- Trace：只保存执行过程。
-- EvaluationCaseResult：只保存单条样本评估结果。
-- EvaluationRun：只保存批量评估汇总和运行配置。
-
-详细数据结构见：[数据结构](specs/04_data_structures.md)。
-
-## API 边界
-
-v1 API 包括：
-
-- Ask API
-- Trace API
-- EvaluationRun API
-- Dataset API
-- Config API
-
-v1 不包含账号、权限管理、文档上传、真实业务工具执行等 API。
-
-详细接口见：[API 设计](specs/05_api_design.md)。
-
-## Prompt 与输出
-
-Answer Agent 使用 Pydantic structured output 约束输出，不依赖自由 JSON 生成。
-
-Prompt 使用固定顺序字符串拼接：
+禁止的反向依赖：
 
 ```text
-# Role
-# Workflow
-# Rules
-# Authority
-<context>...</context>
+Retrieval -> Runtime RAG
+Indexing -> Ask API
+Knowledge Base -> Indexing
+Phoenix Integration -> Runtime RAG
+Frontend -> Phoenix SDK
+Evaluation -> Ask API
 ```
 
-静态规则使用 Markdown。动态上下文使用 XML 风格标签。Trace 不进入 Prompt。
+## 模块职责
 
-详细设计见：
+### Config
 
-- [数据结构](specs/04_data_structures.md)
-- [配置管理](specs/08_configuration_management.md)
+读取和校验 `configs/config.yaml`、prompt registry 和 prompt 模板，输出 `RuntimeConfig`。
 
-## 评估与优化
+Config 不执行索引、检索、LLM 调用或 Phoenix 调用。
 
-v1 使用 Ragas-first 评估，不实现自定义 Agent-as-a-Judge。
+### Knowledge Base
 
-数据层只保存 Ragas 原始指标和 token usage。前端根据当前权重计算 display score 和 Pareto frontier。
+管理 `knowledge_base/`、`documents.json` 和源文档资产。
 
-详细设计见：[评估与 Pareto](specs/07_evaluation_and_pareto.md)。
+Knowledge Base 输出文档元数据和文档路径，不输出 LlamaIndex nodes。
 
-## 配置管理
+### Indexing
 
-v1 使用文件配置：
+把文档资产构建为 Chroma / BM25 索引。
+
+Indexing 以 document 为更新单元，通过 `doc_id` 替换对应 chunks/nodes。
+
+### Retrieval
+
+基于配置执行 `vector`、`bm25`、`hybrid_rrf`、`hybrid_weighted` 策略，返回 candidate nodes。
+
+Retrieval 不判断 response type，不构造 prompt，不调用 LLM，不生成 citations。
+
+### Runtime RAG
+
+Runtime RAG 是唯一 RAG 行为入口，负责编排检索、Top-N context selection、prompt 构造、LLM structured output、业务校验、answer/citation 组装和 token/latency 汇总。
+
+### Ask API
+
+Ask API 是 HTTP 适配层，提供：
+
+- `POST /api/ask`
+- `GET /api/ask/{request_id}/events`
+
+它负责 request 状态、SSE、SQLite 最小状态，不直接实现 RAG 细节。
+
+### Phoenix Integration
+
+Phoenix Integration 是薄封装，负责：
+
+- 初始化 Phoenix。
+- 接入 OpenInference instrumentation。
+- 构造 Phoenix trace URL。
+- 导入 Phoenix dataset。
+- 调用 Phoenix `run_experiment`。
+
+它不定义本地 Trace schema，也不承载 RAG 业务逻辑。
+
+### Evaluation
+
+Evaluation 负责 Ragas CSV 生成、Phoenix dataset 导入、Ragas evaluator 定义和 Phoenix experiment task 适配。
+
+Evaluation 不自建 UI，不保存 evaluation result。
+
+### Frontend
+
+Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
+
+它不嵌入 Phoenix，不实现 Trace viewer，不实现 Evaluation dashboard。
+
+## 技术边界
+
+- LlamaIndex：reader、parser、retriever、index 能力。
+- Chroma：向量存储。
+- BM25：稀疏检索。
+- LangChain：LLM wrapper 和 structured output。
+- Phoenix / OpenInference：Trace、Dataset、Experiment、Evaluator result。
+- Ragas：测试集生成和指标计算。
+- FastAPI：后端 API 和 SSE。
+- Vue 3 + TypeScript：前端 Ask 页面。
+- SQLite：Ask request 最小状态。
+
+## 本地目录
 
 ```text
 configs/
-  run_presets.yaml
-  ragas.yaml
+  config.yaml
   prompts/
     prompts.yaml
     answer_v1.md
+
+knowledge_base/
+  documents/
+  documents.json
+  ragas_dataset.csv
+
+storage/
+  chroma/
+  bm25/
+  knowflow.sqlite3
 ```
 
-配置文件只读，不提供在线编辑 UI。
+## 实现顺序
 
-详细设计见：[配置管理](specs/08_configuration_management.md)。
-
-## 设计来源
-
-当前架构文档是总览。具体实现依据以下文档：
-
-- [Spec 索引](specs/00_index.md)
-- [模块边界](specs/03_module_boundaries.md)
-- [数据结构](specs/04_data_structures.md)
-- [API 设计](specs/05_api_design.md)
-- [评估与 Pareto](specs/07_evaluation_and_pareto.md)
-- [配置管理](specs/08_configuration_management.md)
-- [存储与持久化](specs/10_storage_persistence.md)
-- [检索设计](specs/11_retrieval_design.md)
-
-## 变更记录
-
-- 2026-05-22: 增加检索设计入口。
-- 2026-05-22: 增加存储与持久化设计入口。
-- 2026-05-21: 初始化架构总览。
+1. 配置与知识库骨架。
+2. 索引闭环。
+3. Ask 后端闭环。
+4. Phoenix Trace 闭环。
+5. Ask 前端 MVP。
+6. Ragas Dataset 闭环。
+7. Phoenix Experiment 闭环。

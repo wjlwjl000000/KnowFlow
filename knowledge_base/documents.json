@@ -1,0 +1,66 @@
+{
+  "documents/01_employee_handbook.md": {
+    "doc_id": "0f4a9b21",
+    "title": "星环科技员工手册",
+    "status": "active",
+    "doc_type": "policy",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/02_leave_and_attendance_policy.md": {
+    "doc_id": "b73c1e6a",
+    "title": "星环科技请假与考勤制度",
+    "status": "active",
+    "doc_type": "policy",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/03_travel_reimbursement_policy_v1.md": {
+    "doc_id": "31d8a0ef",
+    "title": "星环科技差旅与报销制度",
+    "status": "inactive",
+    "doc_type": "policy",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/04_travel_reimbursement_policy_v2.md": {
+    "doc_id": "a6c2f914",
+    "title": "星环科技差旅与报销制度",
+    "status": "active",
+    "doc_type": "policy",
+    "version": "v2.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/05_it_ticket_policy.md": {
+    "doc_id": "e2b7815c",
+    "title": "星环科技 IT 工单处理规范",
+    "status": "active",
+    "doc_type": "process",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/06_information_security_policy.md": {
+    "doc_id": "7ac9d3e0",
+    "title": "星环科技信息安全规范",
+    "status": "active",
+    "doc_type": "policy",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/07_internal_api_tool_docs.md": {
+    "doc_id": "c58f0b6d",
+    "title": "星环科技内部 API 与工具说明",
+    "status": "active",
+    "doc_type": "api_reference",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  },
+  "documents/08_employee_service_faq.md": {
+    "doc_id": "9e41b8a7",
+    "title": "星环科技员工服务 FAQ",
+    "status": "active",
+    "doc_type": "faq",
+    "version": "v1.0",
+    "updated_at": "2026-05-24"
+  }
+}

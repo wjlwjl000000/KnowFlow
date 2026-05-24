@@ -1,97 +1,106 @@
-# KnowFlow PRD
+﻿# KnowFlow v1 PRD
 
 Status: Accepted
-Last Updated: 2026-05-21
+Last Updated: 2026-05-24
 Owner: KnowFlow
 
 ## 目的
 
-本文档是 KnowFlow v1 的产品总览。它用于快速说明产品目标、用户、范围和成功标准。
+本文定义 KnowFlow v1 的产品定位、用户目标、交付范围和验收标准。系统级设计以 [ARCHITECTURE.md](ARCHITECTURE.md) 为准，模块级约束以 [specs](specs/00_index.md) 为准。
 
-详细字段、接口、页面和评估规则以 `docs/specs/` 中的分板块 spec 为准。
+旧版设计已备份到 `docs_legacy_2026-05-23/`。当前 `docs/` 只描述新的 v1 设计基线。
 
 ## 产品定位
 
-KnowFlow 是面向企业内部知识密集型团队的 RAG 与上下文工程系统。它不是通用聊天机器人，而是用于验证企业知识如何被可靠检索、组织、引用、追踪和评估的知识底座系统。
+KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与评估 MVP。
 
-核心价值：
-
-- 让员工获得有来源、可核验的企业制度和流程答案。
-- 让平台开发者和知识治理人员看到检索、上下文构建和回答引用的全过程。
-- 通过评估结果和成本-性能分析持续优化 RAG 配置。
-
-详细设计见：[产品定位](specs/01_product_positioning.md)。
-
-## v1 目标
-
-v1 跑通以下闭环：
+它的目标不是做一个普通聊天机器人，也不是做完整文档管理平台，而是验证一套企业 RAG 闭环：
 
 ```text
-用户输入 -> 检索 -> 权威排序 -> 上下文构建 -> 带引用回答 -> Trace 透明化 -> Ragas 评估 -> 优化分析
+文档资产 -> 索引构建 -> 问答检索 -> 上下文选择 -> LLM 判断与生成
+-> 后端生成引用 -> Phoenix Trace -> Phoenix Dataset / Experiment / Ragas Evaluation
 ```
 
-v1 优先验证检索、上下文选择、引用和评估可靠性，不优先追求完整业务流程自动化。
+## 目标用户
 
-详细设计见：[v1 范围](specs/02_v1_scope.md)。
+- 企业员工：在 Ask 页面输入问题，获得答案、引用、总 token、latency，并可跳转 Phoenix 查看 Trace。
+- 知识库维护人员：维护文档、文档元数据、索引和 Ragas 黄金测试集。
+- RAG 开发与评估人员：通过 Phoenix 查看 Trace、Dataset、Experiment 和 Ragas 指标。
 
-## 用户与使用场景
+## 核心价值
 
-v1 面向两类使用者：
+- RAG 全过程白盒化。
+- Retriever 策略可配置切换。
+- 问答答案必须带可校验 citation。
+- Token 与 latency 可观测。
+- Ragas 测试集和 Phoenix Experiment 可支撑策略评估。
+- 普通 Ask 和 Evaluation task 复用同一套 Runtime RAG 行为。
 
-- 员工问答模拟用户：在 Ask 页面提出制度、流程、FAQ、内部工具文档相关问题。
-- 平台开发者/知识治理用户：在 Evaluate 中查看 Trace、评估结果、评估运行对比和优化曲线。
-
-v1 通过页面选择 `user_role` 模拟角色权限。真实账号体系后置。
-
-## 核心功能
+## v1 范围
 
 v1 包含：
 
-- 企业文档加载与元数据解析。
-- Markdown 结构化切分与索引。
-- 关键词 + 向量混合检索。
-- 权威级别、版本和角色权限感知排序。
-- 结构化答案输出与引用。
-- Trace 过程透明化。
-- Ragas-first 批量评估。
-- EvaluationRun / EvaluationCaseResult 结果保存。
-- 指标对比表和成本-性能 Pareto 曲线。
+- 单一知识库目录 `knowledge_base/`。
+- `documents.json` 文档注册表。
+- Markdown 文档读取。
+- 基于 LlamaIndex NodeParser 的 chunk 构建。
+- Chroma 向量索引。
+- BM25 稀疏索引。
+- `vector`、`bm25`、`hybrid_rrf`、`hybrid_weighted` 检索策略。
+- 按候选排序取前 N 个进入上下文。
+- Pydantic structured output 约束 LLM 输出。
+- `grounded_answer`、`partial_evidence`、`no_evidence` 三种响应类型。
+- 后端生成 citations。
+- Ask API + SSE。
+- Ask 页面 MVP。
+- Phoenix Trace / Dataset / Experiment / Evaluator result。
+- Ragas 自动生成 CSV 黄金测试集。
+- Ragas 四个指标：`faithfulness`、`answer_relevancy`、`context_precision`、`context_recall`。
 
-详细设计见：
+## v1 不做
 
-- [模块边界](specs/03_module_boundaries.md)
-- [数据结构](specs/04_data_structures.md)
-- [前端页面](specs/06_frontend_pages.md)
-- [评估与 Pareto](specs/07_evaluation_and_pareto.md)
+v1 明确不做：
+
+- 完整文档管理平台。
+- 文档在线编辑和上传 UI。
+- 多知识库、多租户、workspace。
+- 复杂权限体系和 `access_roles`。
+- 多 Agent 系统。
+- LangChain Agent / Chain 接管主流程。
+- LlamaIndex QueryEngine 生成最终答案。
+- 自建 Trace viewer。
+- 自建 Evaluation 页面。
+- 自建 Experiment dashboard。
+- 本地 Trace schema。
+- 本地 Evaluation result schema。
+- T2E / E2T / ChainMap / ExperimentMap。
+- W&B Weave。
+- Custom evaluators。
+- citation expected doc / chunk 人工指标。
+- Ask 历史页面。
+- 自动文件监听和隐式重建索引。
+- 自动生成或隐式修改测试集。
+- 自进化 RAG Pipeline。
 
 ## 成功标准
 
-v1 成功的标准不是“像聊天机器人一样会聊”，而是：
+v1 完成时必须满足：
 
-- 能稳定从 8 份企业文档中检索出相关 chunk。
-- 能正确处理新版/旧版、FAQ/正式制度、角色可见性等上下文工程问题。
-- 能返回带引用的结构化答案。
-- 能让用户展开查看检索、排序、上下文构建和生成过程。
-- 能用 Ragas 对不同运行配置进行批量评估。
-- 能用 token usage 与 Ragas 指标绘制成本-性能优化视图。
+1. 维护人员能初始化知识库索引。
+2. 维护人员能新增、更新文档，并通过 `doc_id` 替换对应 chunks。
+3. 用户能在 Ask 页面提问并获得 `answer`、`citations`、`total_tokens`、`latency`。
+4. Ask 过程能在 Phoenix 中看到 trace/span。
+5. `selected_context` 为空时后端直接返回 `no_evidence`，不调用 LLM。
+6. `grounded_answer` 的 citations 由后端根据 `used_context_indices` 生成。
+7. `partial_evidence` 由后端固定前缀加全部 `selected_context` 生成。
+8. Ragas 测试集能显式生成 CSV。
+9. CSV 能导入 Phoenix dataset，并按 `user_input` 去重。
+10. Phoenix `run_experiment` 能运行 RAG task。
+11. Phoenix experiment 中能看到四个 Ragas 指标分数。
+12. KnowFlow 不自建 Evaluation 页面、Trace viewer，也不保存 Phoenix trace/evaluation result。
 
-## 明确不做
+## 文档入口
 
-v1 不做登录账号、多租户、文档上传 UI、在线文档编辑、真实业务工具执行、真实 MCP/Skill 编排、自定义 Agent-as-a-Judge 和生产部署架构。
-
-详细设计见：[明确不做事项](specs/09_out_of_scope.md)。
-
-## 设计来源
-
-当前 PRD 是总览文档。具体设计以以下文档为准：
-
-- [Spec 索引](specs/00_index.md)
-- [产品定位](specs/01_product_positioning.md)
-- [v1 范围](specs/02_v1_scope.md)
-- [前端页面](specs/06_frontend_pages.md)
-- [评估与 Pareto](specs/07_evaluation_and_pareto.md)
-- [明确不做事项](specs/09_out_of_scope.md)
-
-## 变更记录
-
-- 2026-05-21: 初始化 PRD 总览。
+- [Architecture](ARCHITECTURE.md)
+- [Spec Index](specs/00_index.md)
+- [Design Draft](design_drafts/2026-05-23-knowflow-v1-redesign-decisions.md)
