@@ -1,7 +1,7 @@
 ﻿# 10 Frontend
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 职责
@@ -34,7 +34,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 `partial_evidence`：
 
 - 展示后端生成的 final answer。
-- 展示全部 selected context 对应 citations。
+- 展示 final answer 中实际拼接的 `display_context` 对应 citations。
 
 `no_evidence`：
 

@@ -1,7 +1,7 @@
 ﻿# 01 Overall Spec
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 定位
@@ -64,7 +64,7 @@ Ragas CSV
 4. Ask 过程能在 Phoenix 看到 trace/span。
 5. `selected_context` 为空时直接 `no_evidence`。
 6. `grounded_answer` citations 由后端生成。
-7. `partial_evidence` 固定前缀加全部 `selected_context`。
+7. `partial_evidence` 由后端固定前缀加配置数量内的前 N 个 `selected_context` 生成，citations 与展示内容一致。
 8. Ragas 测试集能显式生成 CSV。
 9. CSV 能导入 Phoenix dataset，并按 `user_input` 去重。
 10. Phoenix `run_experiment` 能运行 RAG task。

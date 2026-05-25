@@ -1,7 +1,7 @@
 ﻿# KnowFlow v1 PRD
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 目的
@@ -92,7 +92,7 @@ v1 完成时必须满足：
 4. Ask 过程能在 Phoenix 中看到 trace/span。
 5. `selected_context` 为空时后端直接返回 `no_evidence`，不调用 LLM。
 6. `grounded_answer` 的 citations 由后端根据 `used_context_indices` 生成。
-7. `partial_evidence` 由后端固定前缀加全部 `selected_context` 生成。
+7. `partial_evidence` 由后端固定前缀加配置数量内的前 N 个 `selected_context` 生成，citations 与展示内容一致。
 8. Ragas 测试集能显式生成 CSV。
 9. CSV 能导入 Phoenix dataset，并按 `user_input` 去重。
 10. Phoenix `run_experiment` 能运行 RAG task。

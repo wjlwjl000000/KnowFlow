@@ -1,7 +1,7 @@
 ﻿# 02 Config
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 职责
@@ -52,6 +52,9 @@ retriever:
 context:
   top_n: 8
 
+response:
+  partial_evidence_top_n: 3
+
 llm:
   provider: openai
   model: gpt-4.1-mini
@@ -74,6 +77,8 @@ ragas:
 
 - `retriever.top_k` 表示召回候选数。
 - `context.top_n` 表示进入上下文的前 N 个候选。
+- `response.partial_evidence_top_n` 表示 `partial_evidence` 最终答案和 citations 展示的前 N 个 `selected_context`；必须满足 `1 <= partial_evidence_top_n <= context.top_n`。
+- 当实际 `selected_context` 数少于 `response.partial_evidence_top_n` 时，展示数量取 `min(response.partial_evidence_top_n, len(selected_context))`。
 - 不引入 `ExperimentConfig`。
 - 不引入 `PipelineConfig`。
 - 不引入 `experiments.yaml` 或 `pipelines.yaml`。
