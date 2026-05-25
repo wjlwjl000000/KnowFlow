@@ -7,6 +7,15 @@ from uuid import uuid4
 from knowflow.knowledge_base.models import DocumentMetadata, RegisteredDocument
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate source_path: {key}")
+        result[key] = value
+    return result
+
+
 class DocumentRegistry:
     def __init__(self, path: Path, documents: dict[str, RegisteredDocument]) -> None:
         self._path = path
@@ -16,7 +25,7 @@ class DocumentRegistry:
     def load(cls, path: str | Path) -> "DocumentRegistry":
         registry_path = Path(path)
         with registry_path.open(encoding="utf-8") as registry_file:
-            raw_documents = json.load(registry_file)
+            raw_documents = json.load(registry_file, object_pairs_hook=_reject_duplicate_keys)
 
         documents: dict[str, RegisteredDocument] = {}
         doc_ids: set[str] = set()
@@ -25,9 +34,11 @@ class DocumentRegistry:
             if metadata.doc_id in doc_ids:
                 raise ValueError(f"duplicate doc_id: {metadata.doc_id}")
             doc_ids.add(metadata.doc_id)
-            documents[source_path] = RegisteredDocument(
+            document = RegisteredDocument(
                 **metadata.model_dump(), source_path=source_path
             )
+            cls._validate_source_path(registry_path, source_path)
+            documents[source_path] = document
         return cls(registry_path, documents)
 
     def list(self) -> list[RegisteredDocument]:
@@ -68,6 +79,9 @@ class DocumentRegistry:
         return document
 
     def _write(self, documents: dict[str, RegisteredDocument]) -> None:
+        for source_path in documents:
+            self._validate_source_path(self._path, source_path)
+
         payload = {
             source_path: document.model_dump(mode="json", exclude={"source_path"})
             for source_path, document in documents.items()
@@ -89,3 +103,8 @@ class DocumentRegistry:
         finally:
             if temporary_path is not None and temporary_path.exists():
                 temporary_path.unlink()
+
+    @staticmethod
+    def _validate_source_path(registry_path: Path, source_path: str) -> None:
+        if not (registry_path.parent / source_path).exists():
+            raise ValueError(f"source_path does not exist: {source_path}")

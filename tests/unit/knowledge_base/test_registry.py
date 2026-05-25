@@ -22,10 +22,17 @@ def write_registry(path: Path, contents: dict[str, dict[str, str]]) -> None:
     path.write_text(json.dumps(contents), encoding="utf-8")
 
 
+def write_document(registry_path: Path, source_path: str) -> None:
+    document_path = registry_path.parent / source_path
+    document_path.parent.mkdir(parents=True, exist_ok=True)
+    document_path.write_text("# Document\n", encoding="utf-8")
+
+
 def test_node_metadata_includes_source_path_derived_from_json_key(tmp_path: Path):
     path = tmp_path / "documents.json"
     source_path = "documents/employee_handbook.md"
     write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
 
     registry = DocumentRegistry.load(path)
 
@@ -34,6 +41,8 @@ def test_node_metadata_includes_source_path_derived_from_json_key(tmp_path: Path
 
 def test_list_includes_active_and_inactive_documents_in_loaded_order(tmp_path: Path):
     path = tmp_path / "documents.json"
+    write_document(path, "documents/active.md")
+    write_document(path, "documents/inactive.md")
     write_registry(
         path,
         {
@@ -53,6 +62,7 @@ def test_list_includes_active_and_inactive_documents_in_loaded_order(tmp_path: P
 def test_get_raises_key_error_for_unknown_source_path(tmp_path: Path):
     path = tmp_path / "documents.json"
     write_registry(path, {"documents/active.md": metadata("0f4a9b21")})
+    write_document(path, "documents/active.md")
 
     registry = DocumentRegistry.load(path)
 
@@ -64,6 +74,7 @@ def test_update_preserves_existing_doc_id(tmp_path: Path):
     path = tmp_path / "documents.json"
     source_path = "documents/employee_handbook.md"
     write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
     registry = DocumentRegistry.load(path)
 
     updated = registry.update(source_path, title="Revised Employee Handbook")
@@ -81,8 +92,64 @@ def test_load_rejects_invalid_doc_id(tmp_path: Path):
         DocumentRegistry.load(path)
 
 
+def test_load_rejects_source_path_persisted_in_metadata_value(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    raw_metadata = {**metadata("0f4a9b21"), "source_path": source_path}
+    write_registry(path, {source_path: raw_metadata})
+    write_document(path, source_path)
+
+    with pytest.raises(ValidationError):
+        DocumentRegistry.load(path)
+
+
+@pytest.mark.parametrize("field", ["title", "version"])
+def test_load_rejects_empty_required_metadata_fields(tmp_path: Path, field: str):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    raw_metadata = metadata("0f4a9b21")
+    raw_metadata[field] = ""
+    write_registry(path, {source_path: raw_metadata})
+    write_document(path, source_path)
+
+    with pytest.raises(ValidationError):
+        DocumentRegistry.load(path)
+
+
+def test_load_rejects_empty_source_path(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(path, {"": metadata("0f4a9b21")})
+
+    with pytest.raises(ValidationError):
+        DocumentRegistry.load(path)
+
+
+def test_load_rejects_duplicate_source_path_key_in_json_text(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    raw_metadata = json.dumps(metadata("0f4a9b21"))
+    path.write_text(
+        f'{{"{source_path}": {raw_metadata}, "{source_path}": {raw_metadata}}}',
+        encoding="utf-8",
+    )
+    write_document(path, source_path)
+
+    with pytest.raises(ValueError, match="duplicate source_path"):
+        DocumentRegistry.load(path)
+
+
+def test_load_rejects_missing_source_path_file(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(path, {"documents/missing.md": metadata("0f4a9b21")})
+
+    with pytest.raises(ValueError, match="does not exist"):
+        DocumentRegistry.load(path)
+
+
 def test_load_rejects_duplicate_doc_id(tmp_path: Path):
     path = tmp_path / "documents.json"
+    write_document(path, "documents/one.md")
+    write_document(path, "documents/two.md")
     write_registry(
         path,
         {
@@ -100,6 +167,7 @@ def test_add_persists_metadata_without_source_path_and_generates_doc_id(tmp_path
     write_registry(path, {})
     registry = DocumentRegistry.load(path)
     source_path = "documents/new_policy.md"
+    write_document(path, source_path)
 
     added = registry.add(
         source_path,
@@ -122,6 +190,7 @@ def test_add_rejects_duplicate_source_path(tmp_path: Path):
     path = tmp_path / "documents.json"
     source_path = "documents/employee_handbook.md"
     write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
     registry = DocumentRegistry.load(path)
 
     with pytest.raises(ValueError, match="already registered"):
@@ -135,10 +204,27 @@ def test_add_rejects_duplicate_source_path(tmp_path: Path):
         )
 
 
+def test_add_rejects_missing_source_path_file(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(path, {})
+    registry = DocumentRegistry.load(path)
+
+    with pytest.raises(ValueError, match="does not exist"):
+        registry.add(
+            "documents/missing.md",
+            title="New Policy",
+            status="active",
+            doc_type="policy",
+            version="v1.0",
+            updated_at="2026-05-25",
+        )
+
+
 def test_update_rejects_doc_id_change(tmp_path: Path):
     path = tmp_path / "documents.json"
     source_path = "documents/employee_handbook.md"
     write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
     registry = DocumentRegistry.load(path)
 
     with pytest.raises(ValueError, match="doc_id"):
