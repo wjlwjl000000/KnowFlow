@@ -1,2 +1,1 @@
 """KnowFlow data contracts."""
-

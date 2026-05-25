@@ -40,4 +40,3 @@
 2. 回答中的每个实质性结论是否都能由一个或多个 context 明确支撑。
 3. 如果无法满足上述要求，选择 `partial_evidence`。
 4. 如果选择 `grounded_answer`，仅返回实际使用的 context index。
-

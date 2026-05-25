@@ -30,4 +30,3 @@ phoenix:
   project_name: knowflow-v1
 ragas:
   metrics: [faithfulness, answer_relevancy, context_precision, context_recall]
-
