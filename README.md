@@ -27,6 +27,7 @@ KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与
 - [PRD](docs/PRD.md)：产品定位、范围和验收标准
 - [ARCHITECTURE](docs/ARCHITECTURE.md)：系统架构、模块划分和依赖方向
 - [Spec Index](docs/specs/00_index.md)：模块级设计文档入口
+- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)：v1 实施顺序、文件边界和验证步骤
 
 主要模块 spec：
 
