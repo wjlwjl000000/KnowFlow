@@ -1,7 +1,7 @@
 ﻿# 11 Storage and Errors
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 本地目录
@@ -66,7 +66,8 @@ unknown_error
 ```json
 {
   "request_id": "ask_123",
-  "status": "failed",
+  "request_status": "failed",
+  "stage": "retrieving",
   "error_type": "index_not_ready",
   "message": "Knowledge index is not initialized. Run kb init first.",
   "retryable": false
@@ -76,6 +77,7 @@ unknown_error
 规则：
 
 - 每个错误包含 `error_type`、`message`、`retryable`。
+- Ask 请求错误包含 `request_status = failed` 和失败发生时的 `stage`。
 - 前端展示脱敏后的 `message`。
 - 不向前端返回 provider 原始错误、API key、完整请求体或敏感响应。
 - Phoenix trace 和后端日志可记录更详细的脱敏调试信息。

@@ -1,7 +1,7 @@
 ﻿# 07 Ask API
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 职责
@@ -19,7 +19,7 @@ Ask API 是 HTTP 适配层，负责创建问答请求、推送状态、保存最
 ```text
 创建 request
 -> 启动后台 RAG task
--> 立即返回 request_id + status
+-> 立即返回 request_id + request_status
 ```
 
 响应示例：
@@ -27,7 +27,7 @@ Ask API 是 HTTP 适配层，负责创建问答请求、推送状态、保存最
 ```json
 {
   "request_id": "ask_123",
-  "status": "running"
+  "request_status": "running"
 }
 ```
 
@@ -42,7 +42,17 @@ result
 error
 ```
 
-## 状态
+## 请求状态与处理阶段
+
+`request_status` 表示 Ask request 整体生命周期：
+
+```text
+running
+completed
+failed
+```
+
+`stage` 表示请求仍在执行时所处的 Runtime RAG 阶段：
 
 ```text
 queued
@@ -50,8 +60,16 @@ retrieving
 selecting_context
 building_prompt
 generating
-completed
-failed
+```
+
+SSE `status` 事件格式：
+
+```json
+{
+  "request_id": "ask_123",
+  "request_status": "running",
+  "stage": "retrieving"
+}
 ```
 
 ## SSE result
@@ -59,7 +77,7 @@ failed
 ```json
 {
   "request_id": "ask_123",
-  "status": "completed",
+  "request_status": "completed",
   "response_type": "grounded_answer",
   "answer": "...",
   "citations": [
@@ -74,6 +92,21 @@ failed
   "latency_ms": 3200
 }
 ```
+
+## SSE error
+
+```json
+{
+  "request_id": "ask_123",
+  "request_status": "failed",
+  "stage": "generating",
+  "error_type": "llm_error",
+  "message": "Unable to generate an answer.",
+  "retryable": true
+}
+```
+
+失败事件中的 `stage` 表示失败发生时的处理阶段。
 
 ## SSE trace
 
@@ -93,7 +126,8 @@ SQLite 只保存 Ask request 最小状态：
 
 ```text
 request_id
-status
+request_status
+stage
 trace_ref_json
 answer_json
 error_json

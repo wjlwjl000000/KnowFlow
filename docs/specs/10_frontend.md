@@ -65,7 +65,15 @@ Main Content（桌面端最大宽度约 880px）
 
 ### Request Status Row
 
-展示当前请求阶段：
+展示整体 `request_status` 与当前 `stage`。整体状态用于决定 loading、成功或失败展示：
+
+```text
+running
+completed
+failed
+```
+
+当 `request_status = running` 时，根据 `stage` 显示处理进度：
 
 ```text
 queued
@@ -73,14 +81,12 @@ retrieving
 selecting_context
 building_prompt
 generating
-completed
-failed
 ```
 
-- 运行中使用状态文字和轻量进度指示，不展示不存在的耗时或 token 占位数据。
+- `request_status = running` 时使用阶段文字和轻量进度指示，不展示不存在的耗时或 token 占位数据。
 - 完成后展示 `total_tokens` 与 `latency`。
 - 收到 SSE `trace` 事件后显示“在 Phoenix 中查看 Trace”链接。
-- `failed` 时在状态行附近展示错误信息，并允许用户修改问题后重新提交。
+- `request_status = failed` 时在状态行附近展示错误信息和失败 `stage`，并允许用户修改问题后重新提交。
 
 ### Answer Section
 
