@@ -16,6 +16,7 @@ Owner: KnowFlow
 - Phoenix 优先：Trace、Dataset、Experiment、Evaluator result 交给 Phoenix。
 - 本地最小化：KnowFlow 本地只保存知识库资产、索引和 Ask request 最小状态。
 - 边界清晰：Retriever 不生成答案，Ask API 不直接操作 Retriever，Phoenix Integration 不承载业务逻辑。
+- Contract validation：KnowFlow 自有、持久化或跨模块传递的数据使用 Pydantic 校验；第三方内部实体不重复建模。
 
 ## 总体数据流
 
@@ -56,7 +57,7 @@ knowledge_base/ragas_dataset.csv
 
 ## 模块划分
 
-v1 按 9 个业务模块和 1 个横切规范组织：
+v1 按 9 个业务模块和 2 个横切规范组织：
 
 1. Config
 2. Knowledge Base
@@ -68,8 +69,9 @@ v1 按 9 个业务模块和 1 个横切规范组织：
 8. Evaluation
 9. Frontend
 10. Storage and Errors
+11. Data Contracts
 
-`Storage and Errors` 不是独立业务模块，而是本地存储、错误类型和返回契约的横切规范。
+`Storage and Errors` 与 `Data Contracts` 不是独立业务模块，分别定义本地存储/错误约束，以及跨模块数据模型/校验边界。
 
 ## 依赖方向
 
@@ -184,6 +186,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 | Hybrid Retrieval | LlamaIndex `QueryFusionRetriever` | `reciprocal_rerank` 实现 RRF；`relative_score` + weights 实现 weighted fusion。 |
 | LLM Wrapper | LangChain ChatModel | 统一 LLM 调用。 |
 | Structured Output | Pydantic | 约束 answer decision 输出。 |
+| Data Contracts | Pydantic | 校验配置、文档 metadata、模块交接对象、API/SSE、CSV 与错误 payload。 |
 | Trace / Experiment | Phoenix + OpenInference | Trace、Dataset、Experiment、Evaluator result。 |
 | Evaluation | Ragas | `faithfulness`、`answer_relevancy`、`context_precision`、`context_recall`。 |
 | Local State | SQLite | Ask request 最小状态。 |
@@ -201,6 +204,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 - FastAPI：后端 API 和 SSE。
 - Vue 3 + TypeScript：前端 Ask 页面。
 - SQLite：Ask request 最小状态。
+- Pydantic Contracts：只建模 KnowFlow 自有或交接数据，不镜像 Phoenix、LlamaIndex、Chroma 或 Ragas 内部实体。
 
 ## 本地目录
 

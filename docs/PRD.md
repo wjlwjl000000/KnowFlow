@@ -49,6 +49,7 @@ v1 包含：
 - `vector`、`bm25`、`hybrid_rrf`、`hybrid_weighted` 检索策略。
 - 按候选排序取前 N 个进入上下文。
 - Pydantic structured output 约束 LLM 输出。
+- Pydantic data contracts 校验系统自有、持久化或跨模块传递的数据。
 - `grounded_answer`、`partial_evidence`、`no_evidence` 三种响应类型。
 - 后端生成 citations。
 - Ask API + SSE。
@@ -98,6 +99,7 @@ v1 完成时必须满足：
 10. Phoenix `run_experiment` 能运行 RAG task。
 11. Phoenix experiment 中能看到四个 Ragas 指标分数。
 12. KnowFlow 不自建 Evaluation 页面、Trace viewer，也不保存 Phoenix trace/evaluation result。
+13. 配置、文档 metadata、Runtime/Ask/Evaluation 边界数据均通过 Pydantic data contracts 校验。
 
 ## 文档入口
 

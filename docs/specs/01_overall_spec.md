@@ -55,6 +55,7 @@ Ragas CSV
 - Ask 和 Evaluation task 必须复用 Runtime RAG。
 - RuntimeConfig 是唯一运行配置。
 - v1 只有一套知识库。
+- KnowFlow 自有、持久化或跨模块传递的数据通过 Pydantic contract 校验；不镜像第三方内部实体。
 
 ## 验收标准
 
@@ -70,3 +71,4 @@ Ragas CSV
 10. Phoenix `run_experiment` 能运行 RAG task。
 11. Phoenix experiment 中能看到四个 Ragas 指标分数。
 12. 不自建 Evaluation 页面、Trace viewer，不保存 Phoenix trace/evaluation result。
+13. 配置、文档 metadata、Retrieval/Runtime 输出、Ask API/SSE、评估 CSV 与错误 payload 在系统边界通过 Pydantic 校验。

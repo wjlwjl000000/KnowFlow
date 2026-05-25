@@ -1,7 +1,7 @@
 ﻿# KnowFlow v1 Specs Index
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 目的
@@ -23,6 +23,7 @@ Owner: KnowFlow
 | [09 Evaluation](09_evaluation.md) | Ragas dataset、Phoenix dataset、run_experiment、evaluators。 |
 | [10 Frontend](10_frontend.md) | Ask 页面 MVP 和 Phoenix 外链。 |
 | [11 Storage and Errors](11_storage_and_errors.md) | 本地存储、版本控制边界、错误类型。 |
+| [12 Data Contracts](12_data_contracts.md) | Pydantic 数据模型、校验时机与第三方实体边界。 |
 
 ## 模块依赖原则
 
