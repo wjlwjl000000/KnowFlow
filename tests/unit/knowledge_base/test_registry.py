@@ -103,12 +103,24 @@ def test_load_rejects_source_path_persisted_in_metadata_value(tmp_path: Path):
         DocumentRegistry.load(path)
 
 
-@pytest.mark.parametrize("field", ["title", "version"])
-def test_load_rejects_empty_required_metadata_fields(tmp_path: Path, field: str):
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title", ""),
+        ("title", "   "),
+        ("title", "\t"),
+        ("version", ""),
+        ("version", "   "),
+        ("version", "\t"),
+    ],
+)
+def test_load_rejects_empty_required_metadata_fields(
+    tmp_path: Path, field: str, value: str
+):
     path = tmp_path / "documents.json"
     source_path = "documents/employee_handbook.md"
     raw_metadata = metadata("0f4a9b21")
-    raw_metadata[field] = ""
+    raw_metadata[field] = value
     write_registry(path, {source_path: raw_metadata})
     write_document(path, source_path)
 
