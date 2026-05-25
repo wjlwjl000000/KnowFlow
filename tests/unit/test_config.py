@@ -1,0 +1,87 @@
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from knowflow.config import load_runtime_config
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = PROJECT_ROOT / "configs" / "config.yaml"
+
+BASE_CONFIG = {
+    "knowledge_base": {
+        "root": "knowledge_base",
+        "registry": "documents.json",
+        "documents_dir": "documents",
+        "dataset": "ragas_dataset.csv",
+    },
+    "parser": {"type": "sentence_splitter", "chunk_size": 512, "overlap": 80},
+    "embedding": {"provider": "openai", "model": "text-embedding-3-small"},
+    "retriever": {
+        "strategy": "hybrid_rrf",
+        "top_k": 16,
+        "hybrid": {"dense_weight": 0.7, "sparse_weight": 0.3},
+    },
+    "context": {"top_n": 8},
+    "response": {"partial_evidence_top_n": 3},
+    "llm": {
+        "provider": "openai",
+        "model": "gpt-4.1-mini",
+        "prompt_id": "answer_v1",
+        "context_window": 128000,
+    },
+    "phoenix": {"endpoint": "http://localhost:6006", "project_name": "knowflow-v1"},
+    "ragas": {
+        "metrics": [
+            "faithfulness",
+            "answer_relevancy",
+            "context_precision",
+            "context_recall",
+        ]
+    },
+}
+
+
+def write_config(tmp_path: Path, config: dict) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def test_loads_runtime_config_from_yaml():
+    config = load_runtime_config(CONFIG_PATH)
+
+    assert config.knowledge_base.root == "knowledge_base"
+    assert config.retriever.strategy == "hybrid_rrf"
+    assert config.context.top_n == 8
+    assert config.llm.prompt_id == "answer_v1"
+
+
+def test_partial_evidence_top_n_cannot_exceed_context_top_n(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["context"]["top_n"] = 2
+    raw_config["response"]["partial_evidence_top_n"] = 3
+
+    with pytest.raises(ValidationError, match="partial_evidence_top_n"):
+        load_runtime_config(write_config(tmp_path, raw_config))
+
+
+def test_hybrid_weighted_requires_weights(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["retriever"]["strategy"] = "hybrid_weighted"
+    raw_config["retriever"]["hybrid"] = None
+
+    with pytest.raises(ValidationError, match="hybrid_weighted requires hybrid weights"):
+        load_runtime_config(write_config(tmp_path, raw_config))
+
+
+@pytest.mark.parametrize("secret_name", ["api_key", "token", "secret"])
+def test_config_cannot_declare_secret_fields(tmp_path, secret_name):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["llm"][secret_name] = "must-not-be-configured-here"
+
+    with pytest.raises(ValidationError):
+        load_runtime_config(write_config(tmp_path, raw_config))

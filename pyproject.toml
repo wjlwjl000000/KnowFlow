@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knowflow"
+version = "0.1.0"
+description = "White-box enterprise knowledge base RAG MVP."
+requires-python = ">=3.10"
+dependencies = [
+    "arize-phoenix",
+    "bm25s",
+    "chromadb",
+    "fastapi",
+    "langchain-openai",
+    "llama-index-core",
+    "llama-index-retrievers-bm25",
+    "llama-index-vector-stores-chroma",
+    "openinference-instrumentation-langchain",
+    "openinference-instrumentation-llama-index",
+    "pandas",
+    "pydantic>=2",
+    "PyYAML",
+    "ragas",
+    "uvicorn[standard]",
+]
+
+[project.optional-dependencies]
+test = [
+    "httpx",
+    "pytest",
+    "pytest-asyncio",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+

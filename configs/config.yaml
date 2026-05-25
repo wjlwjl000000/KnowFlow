@@ -1,0 +1,33 @@
+knowledge_base:
+  root: knowledge_base
+  registry: documents.json
+  documents_dir: documents
+  dataset: ragas_dataset.csv
+parser:
+  type: sentence_splitter
+  chunk_size: 512
+  overlap: 80
+embedding:
+  provider: openai
+  model: text-embedding-3-small
+retriever:
+  strategy: hybrid_rrf
+  top_k: 16
+  hybrid:
+    dense_weight: 0.7
+    sparse_weight: 0.3
+context:
+  top_n: 8
+response:
+  partial_evidence_top_n: 3
+llm:
+  provider: openai
+  model: gpt-4.1-mini
+  prompt_id: answer_v1
+  context_window: 128000
+phoenix:
+  endpoint: http://localhost:6006
+  project_name: knowflow-v1
+ragas:
+  metrics: [faithfulness, answer_relevancy, context_precision, context_recall]
+
