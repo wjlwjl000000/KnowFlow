@@ -1,3 +1,4 @@
+from math import isclose
 from pathlib import Path
 from typing import Literal
 
@@ -77,8 +78,22 @@ class RuntimeConfig(ConfigModel):
     def validate_relationships(self) -> "RuntimeConfig":
         if self.response.partial_evidence_top_n > self.context.top_n:
             raise ValueError("partial_evidence_top_n must not exceed context.top_n")
-        if self.retriever.strategy == "hybrid_weighted" and not self.retriever.hybrid:
-            raise ValueError("hybrid_weighted requires hybrid weights")
+        if self.retriever.strategy == "hybrid_weighted":
+            if not self.retriever.hybrid:
+                raise ValueError("hybrid_weighted requires hybrid weights")
+            if not (
+                0 <= self.retriever.hybrid.dense_weight <= 1
+                and 0 <= self.retriever.hybrid.sparse_weight <= 1
+            ):
+                raise ValueError("hybrid weights must be between 0 and 1")
+            if not isclose(
+                self.retriever.hybrid.dense_weight
+                + self.retriever.hybrid.sparse_weight,
+                1.0,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            ):
+                raise ValueError("hybrid weights must sum to 1.0")
         return self
 
 

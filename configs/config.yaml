@@ -14,8 +14,8 @@ retriever:
   strategy: hybrid_rrf
   top_k: 16
   hybrid:
-    dense_weight: 0.7
-    sparse_weight: 0.3
+    dense_weight: 0.5
+    sparse_weight: 0.5
 context:
   top_n: 8
 response:

@@ -109,7 +109,7 @@ frontend/e2e/ask-page.spec.ts
 
 - [ ] **Step 1: 写配置加载失败测试**
 
-覆盖 YAML 加载、`partial_evidence_top_n <= context.top_n`、hybrid weights 约束与配置中不得声明 secret 字段：
+覆盖 YAML 加载、`partial_evidence_top_n <= context.top_n`、仅对 `hybrid_weighted` 生效的 hybrid weights 约束与配置中不得声明 secret 字段。默认 YAML 的示例权重为 `0.5/0.5`；`hybrid_rrf` 可以携带权重字段但运行时不读取：
 
 ```python
 def test_partial_evidence_top_n_cannot_exceed_context_top_n(tmp_path):
@@ -120,6 +120,18 @@ def test_partial_evidence_top_n_cannot_exceed_context_top_n(tmp_path):
 
 def test_hybrid_weighted_requires_weights(tmp_path):
     path = write_config(tmp_path, strategy="hybrid_weighted", hybrid=None)
+    with pytest.raises(ValidationError):
+        load_runtime_config(path)
+
+
+def test_hybrid_weighted_rejects_weights_outside_unit_interval(tmp_path):
+    path = write_config(tmp_path, strategy="hybrid_weighted", hybrid={"dense_weight": 1.1, "sparse_weight": 0.0})
+    with pytest.raises(ValidationError):
+        load_runtime_config(path)
+
+
+def test_hybrid_weighted_rejects_weights_that_do_not_sum_to_one(tmp_path):
+    path = write_config(tmp_path, strategy="hybrid_weighted", hybrid={"dense_weight": 0.6, "sparse_weight": 0.3})
     with pytest.raises(ValidationError):
         load_runtime_config(path)
 ```
@@ -158,8 +170,21 @@ class RuntimeConfig(BaseModel):
     def validate_relationships(self) -> "RuntimeConfig":
         if self.response.partial_evidence_top_n > self.context.top_n:
             raise ValueError("partial_evidence_top_n must not exceed context.top_n")
-        if self.retriever.strategy == "hybrid_weighted" and not self.retriever.hybrid:
-            raise ValueError("hybrid_weighted requires hybrid weights")
+        if self.retriever.strategy == "hybrid_weighted":
+            if not self.retriever.hybrid:
+                raise ValueError("hybrid_weighted requires hybrid weights")
+            if not (
+                0 <= self.retriever.hybrid.dense_weight <= 1
+                and 0 <= self.retriever.hybrid.sparse_weight <= 1
+            ):
+                raise ValueError("hybrid weights must be between 0 and 1")
+            if not isclose(
+                self.retriever.hybrid.dense_weight + self.retriever.hybrid.sparse_weight,
+                1.0,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            ):
+                raise ValueError("hybrid weights must sum to 1.0")
         return self
 ```
 
@@ -391,7 +416,7 @@ def test_rrf_uses_query_fusion_without_weights(factory):
 def test_weighted_uses_relative_score_with_configured_weights(factory):
     retriever = factory.build("hybrid_weighted")
     assert retriever.mode == FUSION_MODES.RELATIVE_SCORE
-    assert retriever._retriever_weights == [0.7, 0.3]
+    assert retriever._retriever_weights == [0.5, 0.5]
 ```
 
 - [ ] **Step 2: 运行测试确认失败**

@@ -53,12 +53,12 @@ retriever:
   strategy: hybrid_rrf
   top_k: 16
   hybrid:
-    dense_weight: 0.7
-    sparse_weight: 0.3
+    dense_weight: 0.5
+    sparse_weight: 0.5
 ```
 
-- `hybrid_rrf` 基于结果排名进行融合，不读取 `dense_weight` / `sparse_weight`。
-- `hybrid_weighted` 读取两个权重，并由 LlamaIndex `relative_score` fusion 归一化、加权排序。
+- `hybrid_rrf` 可携带权重字段，但基于结果排名进行融合，运行时不读取 `dense_weight` / `sparse_weight`。
+- `hybrid_weighted` 读取两个权重；两个值都必须处于 `[0, 1]` 且总和必须等于 `1.0`（允许浮点表示产生的极小误差），随后由 LlamaIndex `relative_score` fusion 归一化、加权排序。
 
 ## 过滤
 

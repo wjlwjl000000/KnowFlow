@@ -56,6 +56,8 @@ def test_loads_runtime_config_from_yaml():
 
     assert config.knowledge_base.root == "knowledge_base"
     assert config.retriever.strategy == "hybrid_rrf"
+    assert config.retriever.hybrid.dense_weight == 0.5
+    assert config.retriever.hybrid.sparse_weight == 0.5
     assert config.context.top_n == 8
     assert config.llm.prompt_id == "answer_v1"
 
@@ -75,6 +77,33 @@ def test_hybrid_weighted_requires_weights(tmp_path):
     raw_config["retriever"]["hybrid"] = None
 
     with pytest.raises(ValidationError, match="hybrid_weighted requires hybrid weights"):
+        load_runtime_config(write_config(tmp_path, raw_config))
+
+
+@pytest.mark.parametrize(
+    ("dense_weight", "sparse_weight"),
+    [(-0.1, 1.0), (1.0, 1.1)],
+)
+def test_hybrid_weighted_rejects_weights_outside_unit_interval(
+    tmp_path, dense_weight, sparse_weight
+):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["retriever"]["strategy"] = "hybrid_weighted"
+    raw_config["retriever"]["hybrid"] = {
+        "dense_weight": dense_weight,
+        "sparse_weight": sparse_weight,
+    }
+
+    with pytest.raises(ValidationError, match="hybrid weights must be between 0 and 1"):
+        load_runtime_config(write_config(tmp_path, raw_config))
+
+
+def test_hybrid_weighted_rejects_weights_that_do_not_sum_to_one(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["retriever"]["strategy"] = "hybrid_weighted"
+    raw_config["retriever"]["hybrid"] = {"dense_weight": 0.6, "sparse_weight": 0.3}
+
+    with pytest.raises(ValidationError, match="hybrid weights must sum to 1.0"):
         load_runtime_config(write_config(tmp_path, raw_config))
 
 

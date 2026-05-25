@@ -61,7 +61,8 @@ src/knowflow/
 - `retriever.strategy` 只能是 `vector`、`bm25`、`hybrid_rrf`、`hybrid_weighted`。
 - `retriever.top_k > 0`，`context.top_n > 0`。
 - `1 <= response.partial_evidence_top_n <= context.top_n`。
-- `hybrid_weighted` 必须提供合法 `dense_weight` 与 `sparse_weight`。
+- 仅当策略为 `hybrid_weighted` 时读取并校验 `dense_weight` 与 `sparse_weight`：两者均须满足 `0 <= weight <= 1`，且两者之和必须等于 `1.0`（允许浮点表示产生的极小误差）。
+- `hybrid_rrf` 可携带权重字段，但运行时不读取这些字段。
 - 配置结构不接受 API key、token 或 secret 字段。
 
 ### `DocumentMetadata` 与 `RegisteredDocument`
