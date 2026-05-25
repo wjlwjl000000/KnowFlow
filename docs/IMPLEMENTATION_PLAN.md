@@ -96,6 +96,8 @@ frontend/e2e/ask-page.spec.ts
 
 ## 任务 1：项目骨架、依赖与运行配置
 
+**Status:** Completed on 2026-05-25. Implemented in `e2ee8c4`, `63179ab`, and `af99035`; final branch verification included the full suite passing (`47 passed`).
+
 **Files:**
 - Create: `pyproject.toml`
 - Create: `configs/config.yaml`
@@ -107,7 +109,7 @@ frontend/e2e/ask-page.spec.ts
 - Create: `src/knowflow/contracts/errors.py`
 - Test: `tests/unit/test_config.py`
 
-- [ ] **Step 1: 写配置加载失败测试**
+- [x] **Step 1: 写配置加载失败测试**
 
 覆盖 YAML 加载、`partial_evidence_top_n <= context.top_n`、仅对 `hybrid_weighted` 生效的 hybrid weights 约束与配置中不得声明 secret 字段。默认 YAML 的示例权重为 `0.5/0.5`；`hybrid_rrf` 可以携带权重字段但运行时不读取：
 
@@ -136,7 +138,7 @@ def test_hybrid_weighted_rejects_weights_that_do_not_sum_to_one(tmp_path):
         load_runtime_config(path)
 ```
 
-- [ ] **Step 2: 运行测试确认初始失败**
+- [x] **Step 2: 运行测试确认初始失败**
 
 Run:
 
@@ -146,7 +148,7 @@ conda run -n langchain pytest tests/unit/test_config.py -v
 
 Expected: FAIL，原因是 `knowflow.config` 尚不存在。
 
-- [ ] **Step 3: 建立依赖清单与配置模型**
+- [x] **Step 3: 建立依赖清单与配置模型**
 
 `pyproject.toml` 声明后端运行与测试依赖；实现 Pydantic 配置模型：
 
@@ -190,7 +192,7 @@ class RuntimeConfig(BaseModel):
 
 `answer_v1.md` 写入 `06_runtime_rag.md` 确认的固定 Markdown system prompt；`prompts.yaml` 只映射 `answer_v1` 到该文件。
 
-- [ ] **Step 4: 验证配置模块**
+- [x] **Step 4: 验证配置模块**
 
 Run:
 
@@ -200,7 +202,7 @@ conda run -n langchain pytest tests/unit/test_config.py -v
 
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 conda run -n langchain git add pyproject.toml configs src/knowflow tests/unit/test_config.py
@@ -209,13 +211,15 @@ conda run -n langchain git commit -m "Build runtime configuration foundation"
 
 ## 任务 2：Document Registry 读取与管理动作
 
+**Status:** Completed on 2026-05-25. Implemented and review-hardened in `691a184`, `fdd84e8`, `bf22081`, and `ac8d7e4`; final branch verification included the full suite passing (`47 passed`).
+
 **Files:**
 - Create: `src/knowflow/knowledge_base/__init__.py`
 - Create: `src/knowflow/knowledge_base/models.py`
 - Create: `src/knowflow/knowledge_base/registry.py`
 - Test: `tests/unit/knowledge_base/test_registry.py`
 
-- [ ] **Step 1: 写 registry 契约测试**
+- [x] **Step 1: 写 registry 契约测试**
 
 ```python
 def test_registry_emits_source_path_in_node_metadata(registry_file):
@@ -236,7 +240,7 @@ def test_registry_rejects_invalid_document_metadata(registry_file_with_invalid_d
         DocumentRegistry.load(registry_file_with_invalid_doc_id)
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 ```powershell
 conda run -n langchain pytest tests/unit/knowledge_base/test_registry.py -v
@@ -244,30 +248,40 @@ conda run -n langchain pytest tests/unit/knowledge_base/test_registry.py -v
 
 Expected: FAIL，模块尚不存在。
 
-- [ ] **Step 3: 实现最小 registry service**
+- [x] **Step 3: 实现最小 registry service**
 
 实现：
 
 ```python
+from typing import Annotated
+
+from pydantic import StringConstraints
+
+
+NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class DocumentMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
     doc_id: str = Field(pattern=r"^[0-9a-f]{8}$")
-    title: str
+    title: NonEmptyText
     status: Literal["active", "inactive"]
     doc_type: Literal["policy", "process", "faq", "api_reference", "other"]
-    version: str
+    version: NonEmptyText
     updated_at: date
 
 
 class RegisteredDocument(DocumentMetadata):
-    source_path: str
+    source_path: str = Field(min_length=1)
 
     def node_metadata(self) -> dict[str, str]:
         return self.model_dump(mode="json")
 ```
 
-并提供 `load()`、`list()`、`get()`、`add()`、`update()` 与原子写入 JSON 的能力；`add()` 生成 `uuid4().hex[:8]` 并检查冲突，`update()` 不更换 `doc_id`。
+并提供 `load()`、`list()`、`get()`、`add()`、`update()` 与原子写入 JSON 的能力；`add()` 生成 `uuid4().hex[:8]` 并检查冲突，`update()` 不更换 `doc_id`。最终实现还拒绝 JSON value 中的额外字段、空白 `title` / `version`、重复原始 JSON key 与重复 `doc_id`，要求 `source_path` 是 registry 根目录内现有的相对普通文件，并在每次写入前重新校验完整持久化状态。
 
-- [ ] **Step 4: 验证 registry**
+- [x] **Step 4: 验证 registry**
 
 ```powershell
 conda run -n langchain pytest tests/unit/knowledge_base/test_registry.py -v
@@ -275,7 +289,7 @@ conda run -n langchain pytest tests/unit/knowledge_base/test_registry.py -v
 
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 conda run -n langchain git add src/knowflow/knowledge_base tests/unit/knowledge_base

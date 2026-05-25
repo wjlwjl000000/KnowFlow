@@ -52,6 +52,7 @@ If a command fails:
   - no knowingly broken intermediate state may be committed
 - Prefer small, focused, traceable commits over large accumulated changes.
 - Merge into `main` only after the branch is stable, tested, and functionally complete for its intended scope.
+- After a development branch is merged into `main`, update the relevant documentation directly on `main` and commit that documentation synchronization automatically after verification.
 
 ---
 
