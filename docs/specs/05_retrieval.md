@@ -21,6 +21,15 @@ hybrid_rrf
 hybrid_weighted
 ```
 
+策略含义：
+
+- `vector`：使用 Chroma / LlamaIndex `VectorStoreIndex` 做 dense retrieval。
+- `bm25`：使用 LlamaIndex `BM25Retriever` 做 sparse lexical retrieval。
+- `hybrid_rrf`：分别执行 dense 和 sparse retrieval，再用 RRF 合并。
+- `hybrid_weighted`：分别执行 dense 和 sparse retrieval，再按权重合并。
+
+Chroma 不承担 BM25 检索。只启用 `vector` 时可以只依赖 Chroma；启用 `bm25` 或 hybrid 策略时，必须构建或加载 BM25 retriever。
+
 配置字段：
 
 ```yaml

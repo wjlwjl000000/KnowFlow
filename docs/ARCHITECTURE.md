@@ -26,8 +26,8 @@ Knowledge Base
   -> Loader
   -> LlamaIndex NodeParser / Chunker
   -> Embedding
-  -> Chroma
-  -> BM25
+  -> Dense Vector Index: Chroma
+  -> Sparse Lexical Retriever: BM25
 ```
 
 ### Runtime Pipeline
@@ -120,7 +120,7 @@ Knowledge Base 输出文档元数据和文档路径，不输出 LlamaIndex nodes
 
 ### Indexing
 
-把文档资产构建为 Chroma / BM25 索引。
+把文档资产构建为 Chroma dense vector index 和 BM25 sparse lexical retriever。
 
 Indexing 以 document 为更新单元，通过 `doc_id` 替换对应 chunks/nodes。
 
@@ -167,11 +167,30 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 
 它不嵌入 Phoenix，不实现 Trace viewer，不实现 Evaluation dashboard。
 
+## 模块技术栈
+
+| 部分 | 技术选型 | 说明 |
+|---|---|---|
+| Backend API | FastAPI | Ask API、SSE 和后续管理入口。 |
+| Frontend | Vue 3 + TypeScript | Ask 页面 MVP。 |
+| Config | YAML + Pydantic | `RuntimeConfig` 读取与校验。 |
+| Document Registry | JSON | `knowledge_base/documents.json`，以 source path 为 key。 |
+| Document Loading | LlamaIndex Reader | v1 先支持 Markdown。 |
+| Chunking | LlamaIndex NodeParser | 例如 `SentenceSplitter`。 |
+| Dense Retrieval | Chroma + LlamaIndex `VectorStoreIndex` | 向量检索和 metadata filter。 |
+| Sparse Retrieval | LlamaIndex `BM25Retriever` | BM25 单独基于 nodes 构建或加载。 |
+| Hybrid Retrieval | LlamaIndex fusion 或 KnowFlow merge | 支持 RRF / weighted merge。 |
+| LLM Wrapper | LangChain ChatModel | 统一 LLM 调用。 |
+| Structured Output | Pydantic | 约束 answer decision 输出。 |
+| Trace / Experiment | Phoenix + OpenInference | Trace、Dataset、Experiment、Evaluator result。 |
+| Evaluation | Ragas | `faithfulness`、`answer_relevancy`、`context_precision`、`context_recall`。 |
+| Local State | SQLite | Ask request 最小状态。 |
+
 ## 技术边界
 
 - LlamaIndex：reader、parser、retriever、index 能力。
 - Chroma：向量存储。
-- BM25：稀疏检索。
+- BM25：独立 sparse lexical retrieval，不是 Chroma 的一部分。
 - LangChain：LLM wrapper 和 structured output。
 - Phoenix / OpenInference：Trace、Dataset、Experiment、Evaluator result。
 - Ragas：测试集生成和指标计算。

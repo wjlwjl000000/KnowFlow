@@ -13,9 +13,11 @@ Document Registry
   -> Loader
   -> LlamaIndex NodeParser
   -> Embedding
-  -> Chroma
-  -> BM25
+  -> Dense Vector Index: Chroma
+  -> Sparse Lexical Retriever: BM25
 ```
+
+Chroma 负责向量检索索引。BM25 是独立 sparse lexical retriever，需要基于同一批 nodes 单独构建或加载；它不是 Chroma 的检索模式。
 
 ## 更新单元
 
@@ -51,7 +53,7 @@ add:
   -> parse nodes
   -> 写入 metadata
   -> add 到 Chroma
-  -> 更新 BM25
+  -> 更新或重建 BM25
 
 update:
   根据 doc_id 删除旧 nodes
@@ -60,7 +62,7 @@ update:
   -> parse nodes
   -> 写入 metadata
   -> add 新 nodes
-  -> 更新 BM25
+  -> 更新或重建 BM25
 
 rebuild:
   清理派生索引
@@ -73,6 +75,8 @@ rebuild:
 - `chunk_size` / `overlap` 变化。
 - embedding model 变化。
 - 索引结构变化。
+
+如果 v1 的 BM25 实现不支持可靠局部更新，则 document add/update 后可以从当前 active nodes 快照重建 BM25。
 
 ## 边界
 
