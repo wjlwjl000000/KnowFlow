@@ -1,7 +1,7 @@
 ﻿# 08 Phoenix Integration
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 职责
@@ -46,6 +46,13 @@ KnowFlow 依赖 Phoenix / OpenInference 记录：
 - latency。
 
 Retriever documents 通过 Phoenix / OpenInference 的 Retriever span attributes 记录，不在 KnowFlow 本地维护重复 schema。
+
+v1 追踪边界：
+
+- 必须能够在 Phoenix 中查看当前 retrieval strategy 最终返回的 candidate nodes、document metadata 与 retrieval score。
+- Hybrid strategy 使用 LlamaIndex `QueryFusionRetriever` 时，vector retriever 与 BM25 retriever 的内部调用可能由 OpenInference instrumentation 自动呈现为子 retriever spans。
+- 子 retriever spans 的具体展示层级需要在接入选定依赖版本后验证，不作为 v1 的强制产品契约。
+- KnowFlow 不为保存 `dense_results`、`sparse_results` 或 `merged_results` 增加自定义 Trace schema，也不为此手工重复埋点。
 
 ## 边界
 

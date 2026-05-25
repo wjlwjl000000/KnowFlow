@@ -1,7 +1,7 @@
 ﻿# 05 Retrieval
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 职责
@@ -25,10 +25,12 @@ hybrid_weighted
 
 - `vector`：使用 Chroma / LlamaIndex `VectorStoreIndex` 做 dense retrieval。
 - `bm25`：使用 LlamaIndex `BM25Retriever` 做 sparse lexical retrieval。
-- `hybrid_rrf`：分别执行 dense 和 sparse retrieval，再用 RRF 合并。
-- `hybrid_weighted`：分别执行 dense 和 sparse retrieval，再按权重合并。
+- `hybrid_rrf`：使用 LlamaIndex `QueryFusionRetriever`，传入 vector retriever 与 BM25 retriever，并设置 `mode="reciprocal_rerank"`、`num_queries=1`。
+- `hybrid_weighted`：使用 LlamaIndex `QueryFusionRetriever`，传入 vector retriever 与 BM25 retriever，并设置 `mode="relative_score"`、`retriever_weights=[dense_weight, sparse_weight]`、`num_queries=1`。
 
 Chroma 不承担 BM25 检索。只启用 `vector` 时可以只依赖 Chroma；启用 `bm25` 或 hybrid 策略时，必须构建或加载 BM25 retriever。
+
+KnowFlow 不实现自定义 hybrid merge 算法。`num_queries=1` 表示 v1 不启用由 LLM 生成额外查询的 QueryFusion 能力。
 
 配置字段：
 
@@ -40,6 +42,9 @@ retriever:
     dense_weight: 0.7
     sparse_weight: 0.3
 ```
+
+- `hybrid_rrf` 基于结果排名进行融合，不读取 `dense_weight` / `sparse_weight`。
+- `hybrid_weighted` 读取两个权重，并由 LlamaIndex `relative_score` fusion 归一化、加权排序。
 
 ## 过滤
 
@@ -91,3 +96,5 @@ Retrieval 不负责：
 - LLM 调用。
 - citation 生成。
 - token / latency 汇总。
+
+Hybrid 的最终 candidate nodes 是 Retrieval 对 Runtime RAG 的唯一业务输出。Phoenix 是否自动显示 vector / BM25 子 retriever spans 属于 instrumentation 展示能力，不改变 Retrieval 的返回契约。

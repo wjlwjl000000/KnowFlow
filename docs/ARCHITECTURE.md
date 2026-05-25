@@ -1,7 +1,7 @@
 ﻿# KnowFlow v1 Architecture
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-05-25
 Owner: KnowFlow
 
 ## 目的
@@ -128,6 +128,8 @@ Indexing 以 document 为更新单元，通过 `doc_id` 替换对应 chunks/node
 
 基于配置执行 `vector`、`bm25`、`hybrid_rrf`、`hybrid_weighted` 策略，返回 candidate nodes。
 
+Hybrid strategy 使用 LlamaIndex `QueryFusionRetriever`：`hybrid_rrf` 采用 reciprocal rank fusion，`hybrid_weighted` 采用 relative score fusion 和配置权重；不自建 merge 算法。
+
 Retrieval 不判断 response type，不构造 prompt，不调用 LLM，不生成 citations。
 
 ### Runtime RAG
@@ -179,7 +181,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 | Chunking | LlamaIndex NodeParser | 例如 `SentenceSplitter`。 |
 | Dense Retrieval | Chroma + LlamaIndex `VectorStoreIndex` | 向量检索和 metadata filter。 |
 | Sparse Retrieval | LlamaIndex `BM25Retriever` | BM25 单独基于 nodes 构建或加载。 |
-| Hybrid Retrieval | LlamaIndex fusion 或 KnowFlow merge | 支持 RRF / weighted merge。 |
+| Hybrid Retrieval | LlamaIndex `QueryFusionRetriever` | `reciprocal_rerank` 实现 RRF；`relative_score` + weights 实现 weighted fusion。 |
 | LLM Wrapper | LangChain ChatModel | 统一 LLM 调用。 |
 | Structured Output | Pydantic | 约束 answer decision 输出。 |
 | Trace / Experiment | Phoenix + OpenInference | Trace、Dataset、Experiment、Evaluator result。 |
@@ -191,6 +193,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 - LlamaIndex：reader、parser、retriever、index 能力。
 - Chroma：向量存储。
 - BM25：独立 sparse lexical retrieval，不是 Chroma 的一部分。
+- Hybrid Retrieval：使用 LlamaIndex `QueryFusionRetriever`，不在 KnowFlow 中重复实现融合排序算法。
 - LangChain：LLM wrapper 和 structured output。
 - Phoenix / OpenInference：Trace、Dataset、Experiment、Evaluator result。
 - Ragas：测试集生成和指标计算。
