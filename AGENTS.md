@@ -51,6 +51,7 @@ If a command fails:
   - the code must remain runnable
   - no knowingly broken intermediate state may be committed
 - Prefer small, focused, traceable commits over large accumulated changes.
+- Merge into `main` only after the branch is stable, tested, and functionally complete for its intended scope.
 
 ---
 
