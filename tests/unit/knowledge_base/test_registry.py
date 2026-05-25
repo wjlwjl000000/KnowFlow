@@ -1,0 +1,145 @@
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from knowflow.knowledge_base.registry import DocumentRegistry
+
+
+def metadata(doc_id: str, status: str = "active") -> dict[str, str]:
+    return {
+        "doc_id": doc_id,
+        "title": "Employee Handbook",
+        "status": status,
+        "doc_type": "policy",
+        "version": "v1.0",
+        "updated_at": "2026-05-24",
+    }
+
+
+def write_registry(path: Path, contents: dict[str, dict[str, str]]) -> None:
+    path.write_text(json.dumps(contents), encoding="utf-8")
+
+
+def test_node_metadata_includes_source_path_derived_from_json_key(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+
+    registry = DocumentRegistry.load(path)
+
+    assert registry.get(source_path).node_metadata()["source_path"] == source_path
+
+
+def test_list_includes_active_and_inactive_documents_in_loaded_order(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(
+        path,
+        {
+            "documents/active.md": metadata("0f4a9b21"),
+            "documents/inactive.md": metadata("b73c1e6a", status="inactive"),
+        },
+    )
+
+    registry = DocumentRegistry.load(path)
+
+    assert [document.source_path for document in registry.list()] == [
+        "documents/active.md",
+        "documents/inactive.md",
+    ]
+
+
+def test_get_raises_key_error_for_unknown_source_path(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(path, {"documents/active.md": metadata("0f4a9b21")})
+
+    registry = DocumentRegistry.load(path)
+
+    with pytest.raises(KeyError):
+        registry.get("documents/missing.md")
+
+
+def test_update_preserves_existing_doc_id(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+    registry = DocumentRegistry.load(path)
+
+    updated = registry.update(source_path, title="Revised Employee Handbook")
+
+    assert updated.doc_id == "0f4a9b21"
+    assert updated.title == "Revised Employee Handbook"
+    assert json.loads(path.read_text(encoding="utf-8"))[source_path]["doc_id"] == "0f4a9b21"
+
+
+def test_load_rejects_invalid_doc_id(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(path, {"documents/employee_handbook.md": metadata("not-an-id")})
+
+    with pytest.raises(ValidationError):
+        DocumentRegistry.load(path)
+
+
+def test_load_rejects_duplicate_doc_id(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(
+        path,
+        {
+            "documents/one.md": metadata("0f4a9b21"),
+            "documents/two.md": metadata("0f4a9b21"),
+        },
+    )
+
+    with pytest.raises(ValueError, match="duplicate doc_id"):
+        DocumentRegistry.load(path)
+
+
+def test_add_persists_metadata_without_source_path_and_generates_doc_id(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    write_registry(path, {})
+    registry = DocumentRegistry.load(path)
+    source_path = "documents/new_policy.md"
+
+    added = registry.add(
+        source_path,
+        title="New Policy",
+        status="active",
+        doc_type="policy",
+        version="v1.0",
+        updated_at="2026-05-25",
+    )
+
+    stored = json.loads(path.read_text(encoding="utf-8"))[source_path]
+    assert added.source_path == source_path
+    assert stored["doc_id"] == added.doc_id
+    assert "source_path" not in stored
+    assert len(added.doc_id) == 8
+    assert all(character in "0123456789abcdef" for character in added.doc_id)
+
+
+def test_add_rejects_duplicate_source_path(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+    registry = DocumentRegistry.load(path)
+
+    with pytest.raises(ValueError, match="already registered"):
+        registry.add(
+            source_path,
+            title="New Policy",
+            status="active",
+            doc_type="policy",
+            version="v1.0",
+            updated_at="2026-05-25",
+        )
+
+
+def test_update_rejects_doc_id_change(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+    registry = DocumentRegistry.load(path)
+
+    with pytest.raises(ValueError, match="doc_id"):
+        registry.update(source_path, doc_id="b73c1e6a")
