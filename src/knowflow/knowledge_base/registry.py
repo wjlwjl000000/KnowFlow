@@ -79,13 +79,19 @@ class DocumentRegistry:
         return document
 
     def _write(self, documents: dict[str, RegisteredDocument]) -> None:
-        for source_path in documents:
+        payload: dict[str, dict[str, object]] = {}
+        doc_ids: set[str] = set()
+        for source_path, document in documents.items():
+            metadata = DocumentMetadata.model_validate(
+                document.model_dump(mode="json", exclude={"source_path"})
+            )
+            RegisteredDocument(**metadata.model_dump(), source_path=source_path)
             self._validate_source_path(self._path, source_path)
+            if metadata.doc_id in doc_ids:
+                raise ValueError(f"duplicate doc_id: {metadata.doc_id}")
+            doc_ids.add(metadata.doc_id)
+            payload[source_path] = metadata.model_dump(mode="json")
 
-        payload = {
-            source_path: document.model_dump(mode="json", exclude={"source_path"})
-            for source_path, document in documents.items()
-        }
         temporary_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -106,5 +112,13 @@ class DocumentRegistry:
 
     @staticmethod
     def _validate_source_path(registry_path: Path, source_path: str) -> None:
-        if not (registry_path.parent / source_path).exists():
-            raise ValueError(f"source_path does not exist: {source_path}")
+        relative_source_path = Path(source_path)
+        if relative_source_path.is_absolute():
+            raise ValueError(f"source_path must be relative: {source_path}")
+
+        registry_directory = registry_path.parent.resolve()
+        document_path = (registry_directory / relative_source_path).resolve()
+        if not document_path.is_relative_to(registry_directory):
+            raise ValueError(f"source_path is outside registry directory: {source_path}")
+        if not document_path.is_file():
+            raise ValueError(f"source_path file does not exist: {source_path}")

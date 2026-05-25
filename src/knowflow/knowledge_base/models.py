@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class DocumentMetadata(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     doc_id: str = Field(pattern=r"^[0-9a-f]{8}$")
     title: str = Field(min_length=1)

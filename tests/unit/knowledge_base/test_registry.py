@@ -146,6 +146,38 @@ def test_load_rejects_missing_source_path_file(tmp_path: Path):
         DocumentRegistry.load(path)
 
 
+def test_load_rejects_source_path_that_is_a_directory(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents"
+    (tmp_path / source_path).mkdir()
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+
+    with pytest.raises(ValueError, match="file"):
+        DocumentRegistry.load(path)
+
+
+def test_load_rejects_absolute_source_path(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = str(tmp_path / "absolute.md")
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
+
+    with pytest.raises(ValueError, match="relative"):
+        DocumentRegistry.load(path)
+
+
+def test_load_rejects_source_path_outside_registry_directory(tmp_path: Path):
+    registry_directory = tmp_path / "registry"
+    registry_directory.mkdir()
+    path = registry_directory / "documents.json"
+    source_path = "../outside.md"
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
+
+    with pytest.raises(ValueError, match="outside"):
+        DocumentRegistry.load(path)
+
+
 def test_load_rejects_duplicate_doc_id(tmp_path: Path):
     path = tmp_path / "documents.json"
     write_document(path, "documents/one.md")
@@ -218,6 +250,59 @@ def test_add_rejects_missing_source_path_file(tmp_path: Path):
             version="v1.0",
             updated_at="2026-05-25",
         )
+
+
+def test_loaded_document_cannot_be_mutated_through_registry_views(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    write_registry(path, {source_path: metadata("0f4a9b21")})
+    write_document(path, source_path)
+    registry = DocumentRegistry.load(path)
+
+    for document in (registry.get(source_path), registry.list()[0]):
+        with pytest.raises(ValidationError, match="frozen"):
+            document.title = ""
+
+
+def test_add_rejects_mutated_invalid_metadata_before_writing(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    source_path = "documents/employee_handbook.md"
+    original_contents = {source_path: metadata("0f4a9b21")}
+    write_registry(path, original_contents)
+    write_document(path, source_path)
+    registry = DocumentRegistry.load(path)
+    object.__setattr__(registry.get(source_path), "title", "")
+    write_document(path, "documents/new_policy.md")
+
+    with pytest.raises(ValidationError):
+        registry.add(
+            "documents/new_policy.md",
+            title="New Policy",
+            status="active",
+            doc_type="policy",
+            version="v1.0",
+            updated_at="2026-05-25",
+        )
+
+    assert json.loads(path.read_text(encoding="utf-8")) == original_contents
+
+
+def test_update_rejects_mutated_duplicate_doc_id_before_writing(tmp_path: Path):
+    path = tmp_path / "documents.json"
+    original_contents = {
+        "documents/one.md": metadata("0f4a9b21"),
+        "documents/two.md": metadata("b73c1e6a"),
+    }
+    write_registry(path, original_contents)
+    write_document(path, "documents/one.md")
+    write_document(path, "documents/two.md")
+    registry = DocumentRegistry.load(path)
+    object.__setattr__(registry.get("documents/two.md"), "doc_id", "0f4a9b21")
+
+    with pytest.raises(ValueError, match="duplicate doc_id"):
+        registry.update("documents/one.md", title="Revised Employee Handbook")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == original_contents
 
 
 def test_update_rejects_doc_id_change(tmp_path: Path):
