@@ -180,7 +180,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 | Document Loading | LlamaIndex Reader | v1 先支持 Markdown。 |
 | Chunking | LlamaIndex NodeParser | 例如 `SentenceSplitter`。 |
 | Dense Retrieval | Chroma + LlamaIndex `VectorStoreIndex` | 向量检索和 metadata filter。 |
-| Sparse Retrieval | LlamaIndex `BM25Retriever` | BM25 单独基于 nodes 构建或加载。 |
+| Sparse Retrieval | LlamaIndex `BM25Retriever` + minimal loader adapter | BM25 基于全部 nodes 持久化；adapter 在运行时加载已有 BM25 并注入 metadata filter。 |
 | Hybrid Retrieval | LlamaIndex `QueryFusionRetriever` | `reciprocal_rerank` 实现 RRF；`relative_score` + weights 实现 weighted fusion。 |
 | LLM Wrapper | LangChain ChatModel | 统一 LLM 调用。 |
 | Structured Output | Pydantic | 约束 answer decision 输出。 |
@@ -193,6 +193,7 @@ Frontend v1 只实现 Ask 页面 MVP 和 Phoenix 外链入口。
 - LlamaIndex：reader、parser、retriever、index 能力。
 - Chroma：向量存储。
 - BM25：独立 sparse lexical retrieval，不是 Chroma 的一部分。
+- BM25 Filter Adapter：仅组合持久化 BM25 与运行时 metadata filter，不实现稀疏检索算法或索引重建。
 - Hybrid Retrieval：使用 LlamaIndex `QueryFusionRetriever`，不在 KnowFlow 中重复实现融合排序算法。
 - LangChain：LLM wrapper 和 structured output。
 - Phoenix / OpenInference：Trace、Dataset、Experiment、Evaluator result。

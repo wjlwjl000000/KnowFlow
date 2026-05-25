@@ -32,6 +32,20 @@ Chroma 不承担 BM25 检索。只启用 `vector` 时可以只依赖 Chroma；�
 
 KnowFlow 不实现自定义 hybrid merge 算法。`num_queries=1` 表示 v1 不启用由 LLM 生成额外查询的 QueryFusion 能力。
 
+## BM25 加载适配
+
+BM25 持久化索引包含 registry 中全部 documents 的 nodes，包括 `active` 与 `inactive` 文档。运行时默认检索必须在召回 `top_k` 前应用 `status = active` filter。
+
+LlamaIndex `BM25Retriever` 支持 metadata filters，但其持久化便捷加载入口不作为 v1 依赖的 filter 注入契约。因此 Retrieval 提供最小加载 adapter：
+
+```text
+load persisted bm25s.BM25
+  -> construct BM25Retriever(existing_bm25=loaded_bm25, filters=active_filter)
+  -> use as bm25 strategy or QueryFusionRetriever child retriever
+```
+
+该 adapter 只负责将持久化 BM25 与运行时 metadata filter 组合起来，不实现 BM25 算法、不重建 BM25，也不实现 hybrid merge。
+
 配置字段：
 
 ```yaml
@@ -55,6 +69,12 @@ v1 默认过滤：
 ```text
 status = active
 ```
+
+实现规则：
+
+- `vector`：通过 Chroma / LlamaIndex vector retriever 的 metadata filter 应用默认过滤。
+- `bm25`：通过 BM25 加载 adapter 构造带 metadata filter 的 `BM25Retriever`。
+- `hybrid_rrf` / `hybrid_weighted`：将已各自应用默认过滤的 vector retriever 与 BM25 retriever 传给 `QueryFusionRetriever`。
 
 可按配置扩展：
 
