@@ -41,6 +41,20 @@ If a command fails:
 
 ---
 
+## 3.1 Git Workflow
+
+- Never develop directly on the `main` branch.
+- Use a dedicated git branch for each feature, module, fix, or experimental task.
+- Commit after each independently working implementation milestone.
+- Before committing:
+  - relevant tests must pass
+  - the code must remain runnable
+  - no knowingly broken intermediate state may be committed
+- Prefer small, focused, traceable commits over large accumulated changes.
+- Merge into `main` only after the branch is stable, tested, and functionally complete for its intended scope.
+
+---
+
 ## 4. Hard Rules
 
 - Never commit secrets, API keys, credentials, tokens, or private environment values.
