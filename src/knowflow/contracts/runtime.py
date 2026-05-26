@@ -64,12 +64,6 @@ class RuntimeResult(BaseModel):
                 raise ValueError(
                     "grounded_answer: selected_context must not be empty"
                 )
-            for citation in self.citations:
-                if citation.quote not in self.answer:
-                    raise ValueError(
-                        f"grounded_answer: citation quote must appear in answer. "
-                        f"quote={citation.quote!r}"
-                    )
 
         elif self.response_type == "partial_evidence":
             if not self.answer:

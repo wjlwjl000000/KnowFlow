@@ -190,9 +190,9 @@ def _build_llm(config: RuntimeConfig):
     api_key, base_url = resolve_llm_env(config.llm)
     extra: dict[str, str] = {}
     if api_key:
-        extra["api_key"] = api_key
+        extra["openai_api_key"] = api_key
     if base_url:
-        extra["base_url"] = base_url
+        extra["openai_api_base"] = base_url
     llm = ChatOpenAI(model=config.llm.model, **extra)
     return llm.with_structured_output(LLMAnswerDecision)
 

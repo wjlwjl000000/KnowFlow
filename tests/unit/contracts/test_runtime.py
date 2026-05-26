@@ -168,24 +168,26 @@ class TestRuntimeResultGroundedAnswer:
                 latency_ms=0,
             )
 
-    def test_rejects_citation_quote_not_in_answer(self) -> None:
+    def test_accepts_citation_quote_not_verbatim_in_answer(self) -> None:
+        """grounded_answer: citations reflect used contexts; answer is LLM-generated so
+        quotes need not appear verbatim in the answer text."""
         ctx = _make_context(content="证据A内容")
-        with pytest.raises(ValidationError, match="citation quote must appear"):
-            RuntimeResult(
-                response_type="grounded_answer",
-                answer="完全不相关的内容",
-                citations=[
-                    Citation(
-                        doc_id="0f4a9b21",
-                        title="测试",
-                        source_path="documents/test.md",
-                        quote="证据A内容",
-                    )
-                ],
-                selected_context=[ctx],
-                total_tokens=0,
-                latency_ms=0,
-            )
+        result = RuntimeResult(
+            response_type="grounded_answer",
+            answer="完全不相关的内容",
+            citations=[
+                Citation(
+                    doc_id="0f4a9b21",
+                    title="测试",
+                    source_path="documents/test.md",
+                    quote="证据A内容",
+                )
+            ],
+            selected_context=[ctx],
+            total_tokens=0,
+            latency_ms=0,
+        )
+        assert result.response_type == "grounded_answer"
 
     def test_accepts_quote_substring_in_answer(self) -> None:
         ctx = _make_context(content="核心证据")
