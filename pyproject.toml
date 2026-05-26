@@ -14,6 +14,8 @@ dependencies = [
     "fastapi",
     "langchain-openai",
     "llama-index-core",
+    "llama-index-embeddings-openai",
+    "llama-index-llms-openai",
     "llama-index-retrievers-bm25",
     "llama-index-vector-stores-chroma",
     "openinference-instrumentation-langchain",
