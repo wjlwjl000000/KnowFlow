@@ -131,7 +131,14 @@ def _load_service(config_path: Path):
         embed_kwargs["api_key"] = api_key
     if base_url:
         embed_kwargs["api_base"] = base_url
-    embed_model = OpenAIEmbedding(model=cfg.embedding.model, **embed_kwargs)
+    # OpenAIEmbedding validates model against a fixed enum. For non-OpenAI
+    # providers, pass a valid OpenAI model name then override via model_name.
+    if cfg.embedding.provider != "openai":
+        embed_kwargs["model_name"] = cfg.embedding.model
+        model = "text-embedding-3-small"
+    else:
+        model = cfg.embedding.model
+    embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
 
     vector_adapter = ChromaAdapter(persist_dir / "chroma", embed_model)
     bm25_adapter = BM25Adapter(persist_dir / "bm25")
