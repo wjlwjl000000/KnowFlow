@@ -32,6 +32,9 @@ test = [
     "pytest-asyncio",
 ]
 
+[project.scripts]
+knowflow-kb = "knowflow.indexing.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

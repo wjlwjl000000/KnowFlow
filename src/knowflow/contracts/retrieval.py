@@ -1,0 +1,31 @@
+"""KnowFlow retrieval data contracts.
+
+Defines NodeMetadata: the canonical set of metadata fields attached to every
+LlamaIndex node produced by the indexing pipeline.  This contract validates
+the seven required fields but does NOT wrap LlamaIndex node objects.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class NodeMetadata(BaseModel):
+    """Canonical metadata attached to every chunked node in the knowledge base.
+
+    The seven fields mirror the document registry fields plus ``source_path``
+    so that each node can be traced back to its source document.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    doc_id: str = Field(pattern=r"^[0-9a-f]{8}$")
+    title: str = Field(min_length=1)
+    source_path: str = Field(min_length=1)
+    status: Literal["active", "inactive"]
+    doc_type: Literal["policy", "process", "faq", "api_reference", "other"]
+    version: str = Field(min_length=1)
+    updated_at: date
