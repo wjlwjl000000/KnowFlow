@@ -20,6 +20,7 @@ dependencies = [
     "openinference-instrumentation-llama-index",
     "pandas",
     "pydantic>=2",
+    "python-dotenv",
     "PyYAML",
     "ragas",
     "uvicorn[standard]",

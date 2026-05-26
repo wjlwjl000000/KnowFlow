@@ -17,6 +17,10 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from knowflow.config import load_dotenv_once
+
+load_dotenv_once()
+
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
@@ -118,10 +122,16 @@ def _load_service(config_path: Path):
     persist_dir = kb_root / ".index"
     persist_dir.mkdir(parents=True, exist_ok=True)
 
+    from knowflow.config import resolve_embedding_env
     from llama_index.embeddings.openai import OpenAIEmbedding
-    embed_model = OpenAIEmbedding(
-        model=cfg.embedding.model,
-    )
+
+    api_key, base_url = resolve_embedding_env(cfg.embedding)
+    embed_kwargs: dict[str, str] = {}
+    if api_key:
+        embed_kwargs["api_key"] = api_key
+    if base_url:
+        embed_kwargs["api_base"] = base_url
+    embed_model = OpenAIEmbedding(model=cfg.embedding.model, **embed_kwargs)
 
     vector_adapter = ChromaAdapter(persist_dir / "chroma", embed_model)
     bm25_adapter = BM25Adapter(persist_dir / "bm25")

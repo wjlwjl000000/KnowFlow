@@ -14,7 +14,7 @@ import yaml
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from knowflow.config import RuntimeConfig
+from knowflow.config import RuntimeConfig, resolve_llm_env
 from knowflow.contracts.retrieval import CandidateNode
 from knowflow.contracts.runtime import PARTIAL_PREFIX, Citation, RuntimeResult
 from knowflow.retrieval.service import RetrievalService
@@ -182,8 +182,18 @@ def _load_system_prompt(prompt_id: str) -> str:
 
 
 def _build_llm(config: RuntimeConfig):
-    """Create a LangChain ChatOpenAI instance with structured output."""
-    llm = ChatOpenAI(model=config.llm.model)
+    """Create a LangChain ChatOpenAI instance with structured output.
+
+    Resolves api_key and base_url from environment variables based on
+    ``config.llm.provider``.
+    """
+    api_key, base_url = resolve_llm_env(config.llm)
+    extra: dict[str, str] = {}
+    if api_key:
+        extra["api_key"] = api_key
+    if base_url:
+        extra["base_url"] = base_url
+    llm = ChatOpenAI(model=config.llm.model, **extra)
     return llm.with_structured_output(LLMAnswerDecision)
 
 

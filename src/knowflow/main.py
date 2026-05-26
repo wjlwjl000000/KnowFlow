@@ -1,6 +1,9 @@
 """KnowFlow FastAPI application entry point."""
 
 from fastapi import FastAPI
+from knowflow.config import load_dotenv_once
+
+load_dotenv_once()
 
 from knowflow.ask.api import router as ask_router
 

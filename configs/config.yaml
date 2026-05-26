@@ -8,8 +8,8 @@ parser:
   chunk_size: 512
   overlap: 80
 embedding:
-  provider: openai
-  model: text-embedding-3-small
+  provider: zhipuai
+  model: embedding-3
 retriever:
   strategy: hybrid_rrf
   top_k: 16
@@ -21,8 +21,8 @@ context:
 response:
   partial_evidence_top_n: 3
 llm:
-  provider: openai
-  model: gpt-4.1-mini
+  provider: google
+  model: gemini-3.5-flash
   prompt_id: answer_v1
   context_window: 128000
 phoenix:
