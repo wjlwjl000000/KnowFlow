@@ -40,3 +40,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+markers = ["phoenix: tests that require a running Phoenix server"]
