@@ -11,9 +11,19 @@ KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与
 
 ## 当前状态
 
-项目当前处于 v1 设计和资产整理阶段。正式实现尚未开始。
+v1 实现已完成，覆盖完整的 RAG 闭环：文档资产 -> 索引构建 -> 问答检索 -> 上下文选择 -> LLM 判断与生成 -> 后端引用 -> Phoenix Trace -> Phoenix Dataset / Experiment / Ragas Evaluation。
 
-已确认的关键方向：
+已实现的模块：
+
+- 知识库注册表（Document Registry）：管理文档的 active/inactive 状态与元数据
+- 索引服务（Indexing Service）：Markdown 加载、Chroma 向量索引、BM25 稀疏索引、`knowflow-kb` CLI
+- 检索服务（Retrieval Service）：vector / bm25 / hybrid_rrf / hybrid_weighted 四种策略，统一过滤 active 文档
+- Runtime RAG Service：端到端 ask() 流程，结构化 LLM 输出，重试逻辑，引用组装
+- Ask API：POST /api/ask + GET /api/ask/{id}/events SSE 流式推送，SQLite 状态持久化
+- Phoenix 集成：LangChain Instrumentation，Trace/Span 收集，Dataset 导入，Experiment 与 Ragas 评估
+- Vue 3 前端：Ask 单页工作台，实时 SSE 事件展示和引用卡片
+
+关键设计方向：
 
 - 只有一套知识库：`knowledge_base/`
 - Runtime RAG 是唯一问答行为入口
@@ -21,6 +31,45 @@ KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与
 - Phoenix 负责 Trace、Dataset、Experiment、Evaluator result 展示
 - KnowFlow 不自建 Trace viewer，不自建 Evaluation 页面
 - Ragas 测试集保存为 CSV，并作为受控评估资产维护
+
+## 运行流程
+
+### 安装依赖
+```bash
+pip install -e .
+```
+
+### 配置本地环境变量（不写入值）
+```bash
+cp .env.example .env
+# 编辑 .env 填写 OPENAI_API_KEY 等
+```
+
+### 启动 Phoenix
+```bash
+python -m phoenix.server.main serve
+```
+
+### 初始化知识库索引
+```bash
+knowflow-kb init
+```
+
+### 启动 FastAPI
+```bash
+uvicorn knowflow.main:app --reload
+```
+
+### 启动 Vue 前端
+```bash
+cd frontend && npm install && npm run dev
+```
+
+### 导入 dataset 与运行 experiment
+```bash
+python -m knowflow.evaluation.dataset import
+python -m knowflow.evaluation.experiment run
+```
 
 ## 文档入口
 
@@ -130,10 +179,18 @@ python scripts/generate_ragas_dataset.py
 conda activate langchain
 ```
 
-当前已有的验证命令：
+测试命令：
 
 ```bash
-pytest tests/test_generate_ragas_dataset.py
+# 全部非外部服务测试
+pytest -v
+
+# Phoenix / provider 依赖的 smoke tests（单独运行）
+pytest tests/integration/test_phoenix_trace.py -v -m phoenix
+
+# 前端测试
+npm --prefix frontend test -- --run
+npm --prefix frontend run build
 ```
 
 ## 存储边界
