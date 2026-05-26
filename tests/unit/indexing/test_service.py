@@ -147,10 +147,10 @@ def indexing_service(active_doc, inactive_doc) -> IndexingService:
         bm25_builder=bm25_builder,
     )
     # Expose fakes for assertions
-    service.loader = loader
-    service.parser = parser
-    service.vector_store = vector_store
-    service.bm25_builder = bm25_builder
+    service._loader = loader
+    service._parser = parser
+    service._vector_store = vector_store
+    service._bm25_builder = bm25_builder
     return service
 
 
@@ -165,7 +165,7 @@ class TestIndexingServiceInit:
     ) -> None:
         indexing_service.init()
 
-        assert indexing_service.loader.loaded_paths == [
+        assert indexing_service._loader.loaded_paths == [
             "documents/active.md",
             "documents/inactive.md",
         ]
@@ -176,14 +176,14 @@ class TestIndexingServiceInit:
         indexing_service.init()
 
         # 2 documents * 1 node each = 2 nodes total
-        assert len(indexing_service.vector_store._nodes) == 2
+        assert len(indexing_service._vector_store._nodes) == 2
 
     def test_init_rebuilds_bm25_with_all_doc_ids(
         self, indexing_service: IndexingService
     ) -> None:
         indexing_service.init()
 
-        assert indexing_service.bm25_builder.last_node_doc_ids == {
+        assert indexing_service._bm25_builder.last_node_doc_ids == {
             "aaaaaaaa",
             "bbbbbbbb",
         }
@@ -196,7 +196,7 @@ class TestIndexingServiceAdd:
         indexing_service.add("documents/active.md")
 
         # add() loads the target doc for Chroma, then all docs for BM25 rebuild
-        unique_paths = set(indexing_service.loader.loaded_paths)
+        unique_paths = set(indexing_service._loader.loaded_paths)
         assert unique_paths == {"documents/active.md", "documents/inactive.md"}
 
     def test_add_inserts_nodes_into_vector_store(
@@ -204,7 +204,7 @@ class TestIndexingServiceAdd:
     ) -> None:
         indexing_service.add("documents/active.md")
 
-        assert len(indexing_service.vector_store._nodes) == 1
+        assert len(indexing_service._vector_store._nodes) == 1
 
     def test_add_rebuilds_full_bm25(
         self, indexing_service: IndexingService
@@ -212,7 +212,7 @@ class TestIndexingServiceAdd:
         indexing_service.add("documents/active.md")
 
         # BM25 is rebuilt from ALL documents
-        assert indexing_service.bm25_builder.last_node_doc_ids == {
+        assert indexing_service._bm25_builder.last_node_doc_ids == {
             "aaaaaaaa",
             "bbbbbbbb",
         }
@@ -225,10 +225,10 @@ class TestIndexingServiceUpdate:
         indexing_service.update("documents/active.md")
 
         # Chroma: old document deleted by doc_id
-        assert indexing_service.vector_store.deleted_doc_ids == ["aaaaaaaa"]
+        assert indexing_service._vector_store.deleted_doc_ids == ["aaaaaaaa"]
 
         # BM25: rebuilt from all documents
-        assert indexing_service.bm25_builder.last_node_doc_ids == {
+        assert indexing_service._bm25_builder.last_node_doc_ids == {
             "aaaaaaaa",
             "bbbbbbbb",
         }
@@ -239,7 +239,7 @@ class TestIndexingServiceUpdate:
         indexing_service.update("documents/active.md")
 
         # After delete + add, vector store has 1 node (from the updated doc)
-        assert len(indexing_service.vector_store._nodes) == 1
+        assert len(indexing_service._vector_store._nodes) == 1
 
 
 class TestIndexingServiceRebuild:
@@ -248,11 +248,11 @@ class TestIndexingServiceRebuild:
     ) -> None:
         indexing_service.rebuild()
 
-        assert indexing_service.loader.loaded_paths == [
+        assert indexing_service._loader.loaded_paths == [
             "documents/active.md",
             "documents/inactive.md",
         ]
-        assert indexing_service.bm25_builder.last_node_doc_ids == {
+        assert indexing_service._bm25_builder.last_node_doc_ids == {
             "aaaaaaaa",
             "bbbbbbbb",
         }
@@ -274,6 +274,6 @@ class TestNodeMetadataOnBuild:
             "updated_at",
             "source_doc_id",  # parallel key for Chroma where-filtering
         }
-        nodes = indexing_service.vector_store._nodes
+        nodes = indexing_service._vector_store._nodes
         for node in nodes:
             assert set(node.metadata.keys()) == required_fields

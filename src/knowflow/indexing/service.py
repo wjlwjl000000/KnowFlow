@@ -11,6 +11,7 @@ from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import BaseNode
 from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
+from chromadb.errors import NotFoundError as ChromaNotFoundError
 
 from knowflow.contracts.retrieval import NodeMetadata
 from knowflow.knowledge_base.registry import DocumentRegistry
@@ -40,7 +41,7 @@ class ChromaAdapter:
     def rebuild(self, nodes: list[BaseNode]) -> None:
         try:
             self._client.delete_collection(self._collection_name)
-        except Exception:
+        except ChromaNotFoundError:
             pass
         collection = self._client.create_collection(self._collection_name)
         vector_store = ChromaVectorStore(chroma_collection=collection)

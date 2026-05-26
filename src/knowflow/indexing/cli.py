@@ -60,7 +60,14 @@ def main(argv: list[str] | None = None) -> None:
 
     args = parser.parse_args(argv)
 
-    # Dispatch ----------------------------------------------------------------
+    try:
+        _dispatch(args)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _dispatch(args: argparse.Namespace) -> None:
     config_path = Path(args.config)
 
     if args.command == "init":
@@ -129,6 +136,18 @@ def _load_service(config_path: Path):
     return service, cfg, kb_root
 
 
+def _load_registry(config_path: Path):
+    """Load config and registry only (no indexing service)."""
+    from knowflow.config import load_runtime_config
+    from knowflow.knowledge_base.registry import DocumentRegistry
+
+    cfg = load_runtime_config(config_path)
+    kb_root = Path(cfg.knowledge_base.root)
+    registry_path = kb_root / cfg.knowledge_base.registry
+    registry = DocumentRegistry.load(registry_path)
+    return registry, cfg, kb_root
+
+
 def _cmd_init(config_path: Path) -> None:
     service, _, _ = _load_service(config_path)
     service.init()
@@ -143,15 +162,7 @@ def _cmd_add(
     version: str,
     status: str,
 ) -> None:
-    from knowflow.knowledge_base.registry import DocumentRegistry
-
-    cfg_path = config_path
-    from knowflow.config import load_runtime_config
-    cfg = load_runtime_config(cfg_path)
-    kb_root = Path(cfg.knowledge_base.root)
-
-    registry_path = kb_root / cfg.knowledge_base.registry
-    registry = DocumentRegistry.load(registry_path)
+    registry, _, kb_root = _load_registry(config_path)
 
     relative_path = str(Path(markdown_path).relative_to(kb_root))
     doc = registry.add(
@@ -179,13 +190,7 @@ def _cmd_rebuild(config_path: Path) -> None:
 
 
 def _cmd_list(config_path: Path) -> None:
-    from knowflow.config import load_runtime_config
-    from knowflow.knowledge_base.registry import DocumentRegistry
-
-    cfg = load_runtime_config(config_path)
-    kb_root = Path(cfg.knowledge_base.root)
-    registry_path = kb_root / cfg.knowledge_base.registry
-    registry = DocumentRegistry.load(registry_path)
+    registry, _, _ = _load_registry(config_path)
 
     for doc in sorted(registry.list(), key=lambda d: d.source_path):
         print(f"{doc.doc_id:12s} {doc.status:8s} {doc.doc_type:15s} "
@@ -193,13 +198,7 @@ def _cmd_list(config_path: Path) -> None:
 
 
 def _cmd_show(config_path: Path, source_path: str) -> None:
-    from knowflow.config import load_runtime_config
-    from knowflow.knowledge_base.registry import DocumentRegistry
-
-    cfg = load_runtime_config(config_path)
-    kb_root = Path(cfg.knowledge_base.root)
-    registry_path = kb_root / cfg.knowledge_base.registry
-    registry = DocumentRegistry.load(registry_path)
+    registry, _, _ = _load_registry(config_path)
 
     doc = registry.get(source_path)
     print(f"doc_id:      {doc.doc_id}")
