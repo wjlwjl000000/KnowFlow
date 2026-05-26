@@ -81,7 +81,18 @@ class AskService:
                 stage=current_stage,
             ).model_dump())
 
-            result = self._runtime_rag.ask(question)
+            tracer = None
+            if self._phoenix is not None:
+                from opentelemetry import trace as otel_trace
+                tracer = otel_trace.get_tracer("knowflow")
+
+            if tracer is not None:
+                with tracer.start_as_current_span("rag_ask") as span:
+                    result = self._runtime_rag.ask(question)
+                    trace_id_hex = format(span.get_span_context().trace_id, "032x")
+            else:
+                result = self._runtime_rag.ask(question)
+                trace_id_hex = ""
 
             # --- selecting_context ---
             current_stage = "selecting_context"
@@ -113,7 +124,7 @@ class AskService:
             # --- trace ---
             trace_url = ""
             if self._phoenix is not None:
-                trace_url = self._phoenix.build_trace_url(None)
+                trace_url = self._phoenix.build_trace_url(trace_id_hex or None)
             self._repo.set_trace_ref(
                 request_id,
                 json.dumps({"trace_url": trace_url}),

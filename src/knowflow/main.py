@@ -20,6 +20,38 @@ from knowflow.retrieval.service import RetrievalService
 from knowflow.runtime.service import RuntimeRAGService
 
 
+def _init_phoenix(cfg):
+    """Set up Phoenix OpenTelemetry tracing. Returns PhoenixIntegration or None."""
+    try:
+        from phoenix.otel import register
+
+        tracer_provider = register(
+            endpoint="http://localhost:6006/v1/traces",
+            project_name=cfg.phoenix.project_name,
+            auto_instrument=False,
+            protocol="http/protobuf",
+        )
+        from knowflow.observability.phoenix import PhoenixIntegration
+
+        def _trace_url_builder(endpoint: str, project_name: str, trace_id: str) -> str:
+            return f"{endpoint}/projects/{project_name}/traces/{trace_id}"
+
+        phoenix = PhoenixIntegration(
+            endpoint=cfg.phoenix.endpoint,
+            project_name=cfg.phoenix.project_name,
+            tracer_provider=tracer_provider,
+            verified_trace_url_builder=_trace_url_builder,
+        )
+        phoenix.instrument()
+        return phoenix
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning(
+            "Phoenix tracing unavailable — continuing without instrumentation"
+        )
+        return None
+
+
 def create_app() -> FastAPI:
     """Build the FastAPI application with all routers and services wired."""
     app = FastAPI(title="KnowFlow")
@@ -56,6 +88,9 @@ def create_app() -> FastAPI:
     from llama_index.core import Settings
     Settings.llm = None
 
+    # Phoenix tracing (optional — degrades gracefully if unreachable)
+    phoenix = _init_phoenix(cfg)
+
     chroma_client = chromadb.PersistentClient(
         path=str(persist_dir / "chroma"),
     )
@@ -90,6 +125,7 @@ def create_app() -> FastAPI:
     ask_service = AskService(
         repo=repo,
         runtime_rag=runtime_rag,
+        phoenix=phoenix,
     )
     app.state.ask_service = ask_service
 
