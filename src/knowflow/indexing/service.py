@@ -9,6 +9,7 @@ import bm25s
 from llama_index.core import SimpleDirectoryReader, StorageContext, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import BaseNode
+from llama_index.retrievers.bm25.base import node_to_metadata_dict
 from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
 from chromadb.errors import NotFoundError as ChromaNotFoundError
@@ -81,7 +82,19 @@ class BM25Adapter:
         index_dir.mkdir(parents=True, exist_ok=True)
         bm25.save(str(index_dir))
 
-        metadata_list = [node.metadata for node in nodes]
+        # Save full node serialization so BM25Retriever can reconstruct
+        # NodeWithScore objects (required for metadata filtering).
+        # Must include node_id for BM25Retriever.corpus dict lookups.
+        # node_to_metadata_dict overwrites doc_id with ref_doc_id
+        # (backward compat for other stores), so restore our custom
+        # metadata fields at the top level after the call.
+        metadata_list: list[dict] = []
+        for node in nodes:
+            entry = node_to_metadata_dict(node) | {"node_id": node.node_id}
+            # Restore app-level metadata that node_to_metadata_dict clobbers.
+            for key in node.metadata:
+                entry[key] = node.metadata[key]
+            metadata_list.append(entry)
         metadata_path = self._persist_dir / "bm25_metadata.json"
         with open(metadata_path, "w", encoding="utf-8") as f:
             json.dump(metadata_list, f, ensure_ascii=False, default=str)

@@ -1,9 +1,10 @@
+import math
 from datetime import date
 
 import pytest
 from pydantic import ValidationError
 
-from knowflow.contracts.retrieval import NodeMetadata
+from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 
 
 class TestNodeMetadata:
@@ -166,3 +167,65 @@ class TestNodeMetadata:
             updated_at=date.today(),
         )
         assert metadata.status == "inactive"
+
+
+class TestCandidateNode:
+    @pytest.fixture
+    def valid_metadata(self) -> NodeMetadata:
+        return NodeMetadata(
+            doc_id="0f4a9b21",
+            title="Test",
+            source_path="documents/test.md",
+            status="active",
+            doc_type="policy",
+            version="v1.0",
+            updated_at=date.today(),
+        )
+
+    def test_accepts_valid_node(self, valid_metadata: NodeMetadata) -> None:
+        node = CandidateNode(content="证据内容", metadata=valid_metadata, score=0.95)
+        assert node.content == "证据内容"
+        assert node.metadata == valid_metadata
+        assert node.score == 0.95
+
+    def test_rejects_non_finite_score_nan(
+        self, valid_metadata: NodeMetadata
+    ) -> None:
+        with pytest.raises(ValidationError):
+            CandidateNode(
+                content="证据", metadata=valid_metadata, score=float("nan")
+            )
+
+    def test_rejects_non_finite_score_inf(
+        self, valid_metadata: NodeMetadata
+    ) -> None:
+        with pytest.raises(ValidationError):
+            CandidateNode(
+                content="证据", metadata=valid_metadata, score=float("inf")
+            )
+
+    def test_rejects_non_finite_score_neg_inf(
+        self, valid_metadata: NodeMetadata
+    ) -> None:
+        with pytest.raises(ValidationError):
+            CandidateNode(
+                content="证据", metadata=valid_metadata, score=float("-inf")
+            )
+
+    def test_accepts_none_score(self, valid_metadata: NodeMetadata) -> None:
+        node = CandidateNode(content="证据", metadata=valid_metadata, score=None)
+        assert node.score is None
+
+    def test_accepts_zero_score(self, valid_metadata: NodeMetadata) -> None:
+        node = CandidateNode(content="证据", metadata=valid_metadata, score=0.0)
+        assert node.score == 0.0
+
+    def test_rejects_empty_content(self, valid_metadata: NodeMetadata) -> None:
+        with pytest.raises(ValidationError):
+            CandidateNode(content="", metadata=valid_metadata, score=None)
+
+    def test_rejects_missing_content(
+        self, valid_metadata: NodeMetadata
+    ) -> None:
+        with pytest.raises(ValidationError):
+            CandidateNode(metadata=valid_metadata, score=None)  # type: ignore[call-arg]
