@@ -1,0 +1,205 @@
+"""Run a Phoenix experiment: upload CSV dataset and evaluate RAG responses.
+
+Usage::
+
+    python scripts/run_experiment.py
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import time
+from pathlib import Path
+
+import pandas as pd
+from dotenv import load_dotenv
+load_dotenv()
+
+import httpx
+from phoenix.client import Client
+
+from knowflow.config import load_runtime_config, resolve_embedding_env
+from knowflow.evaluation.evaluators import (
+    answer_relevancy_evaluator,
+    context_precision_evaluator,
+    context_recall_evaluator,
+    faithfulness_evaluator,
+)
+from knowflow.evaluation.experiment import rag_task
+from knowflow.runtime.service import RuntimeRAGService
+from knowflow.retrieval.bm25_loader import BM25Loader
+from knowflow.retrieval.service import RetrievalService
+from llama_index.embeddings.openai import OpenAIEmbedding
+from llama_index.core import Settings
+from llama_index.vector_stores.chroma import ChromaVectorStore
+import chromadb
+
+
+def _build_rag_service():
+    cfg = load_runtime_config("configs/config.yaml")
+    kb_root = Path(cfg.knowledge_base.root)
+    persist_dir = kb_root / ".index"
+
+    api_key, base_url = resolve_embedding_env(cfg.embedding)
+    embed_kwargs: dict[str, str] = {}
+    if api_key:
+        embed_kwargs["api_key"] = api_key
+    if base_url:
+        embed_kwargs["api_base"] = base_url
+    if cfg.embedding.provider != "openai":
+        embed_kwargs["model_name"] = cfg.embedding.model
+        model = "text-embedding-3-small"
+    else:
+        model = cfg.embedding.model
+    embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
+
+    Settings.llm = None
+
+    chroma_client = chromadb.PersistentClient(path=str(persist_dir / "chroma"))
+    chroma_collection = chroma_client.get_collection(name="knowflow_v1")
+    vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
+
+    bm25_loader = BM25Loader(
+        persist_dir=persist_dir / "bm25" / "bm25_index",
+        top_k=cfg.retriever.top_k,
+    )
+
+    retrieval = RetrievalService(
+        vector_store=vector_store,
+        bm25_loader=bm25_loader,
+        embed_model=embed_model,
+    )
+
+    return RuntimeRAGService(retrieval_service=retrieval, config=cfg), cfg
+
+
+def _make_task(runtime: RuntimeRAGService):
+    def task(example_input) -> dict:
+        return rag_task(example_input, runtime)
+
+    return task
+
+
+def main() -> None:
+    print("Loading dataset...")
+    csv_path = Path("knowledge_base/ragas_dataset.csv")
+    df = pd.read_csv(csv_path, encoding="utf-8-sig")
+    df = df.head(10)
+    print(f"  {len(df)} rows loaded (limited to 10)")
+
+    print("Building RAG service...")
+    runtime, cfg = _build_rag_service()
+    print(f"  LLM: {cfg.llm.provider}/{cfg.llm.model}")
+
+    endpoint = cfg.phoenix.endpoint
+    project_name = cfg.phoenix.project_name
+
+    print(f"Connecting to Phoenix at {endpoint}...")
+    transport = httpx.HTTPTransport(retries=1)
+    http_client = httpx.Client(transport=transport, base_url=endpoint, timeout=60)
+    client = Client(http_client=http_client)
+
+    # Upload dataset via dataframe
+    ds_name = f"{project_name}-{int(time.time())}"
+    print(f"Uploading dataset '{ds_name}'...")
+    dataset = client.datasets.create_dataset(
+        name=ds_name,
+        dataframe=df,
+        input_keys=["user_input"],
+        output_keys=["reference", "reference_contexts"],
+    )
+    print(f"  Dataset: {dataset.id} ({dataset.example_count} examples)")
+
+    print("Running experiment...")
+    task = _make_task(runtime)
+
+    from ragas.metrics.collections.faithfulness import Faithfulness
+    from ragas.metrics.collections.answer_relevancy import AnswerRelevancy
+    from ragas.metrics.collections.context_precision import ContextPrecisionWithReference
+    from ragas.metrics.collections.context_recall import ContextRecall
+    from openai import AsyncOpenAI
+    from ragas.llms import llm_factory
+    from ragas.embeddings.base import embedding_factory
+    import os
+
+    # Phoenix runs evaluations concurrently in a thread pool.  Ragas .score()
+    # internally calls asyncio.run(ascore()) which triggers agenerate() on the
+    # LLM.  Create fresh metric + LLM per evaluation to avoid cross-thread
+    # conflicts with the async client.
+
+    def _fresh_llm():
+        return llm_factory(
+            "gpt-5-mini",
+            client=AsyncOpenAI(
+                api_key=os.environ["CHATGPT_API_KEY"],
+                base_url=os.environ["CHATGPT_BASE_URL"],
+            ),
+        )
+
+    def _fresh_embeddings():
+        return embedding_factory(
+            provider="openai", model="embedding-3",
+            client=AsyncOpenAI(
+                api_key=os.environ["ZHIPUAI_EMBEDDINGS_API_KEY"],
+                base_url=os.environ["ZHIPUAI_EMBEDDINGS_BASE_URL"],
+            ),
+        )
+
+    def _eval_faithfulness(input, output, expected, **kwargs):
+        return faithfulness_evaluator(
+            input,
+            output,
+            expected,
+            metric_factory=lambda: Faithfulness(llm=_fresh_llm()),
+            **kwargs,
+        )
+
+    def _eval_answer_relevancy(input, output, expected, **kwargs):
+        return answer_relevancy_evaluator(
+            input,
+            output,
+            expected,
+            metric_factory=lambda: AnswerRelevancy(
+                llm=_fresh_llm(), embeddings=_fresh_embeddings()
+            ),
+            **kwargs,
+        )
+
+    def _eval_context_precision(input, output, expected, **kwargs):
+        return context_precision_evaluator(
+            input,
+            output,
+            expected,
+            metric_factory=lambda: ContextPrecisionWithReference(llm=_fresh_llm()),
+            **kwargs,
+        )
+
+    def _eval_context_recall(input, output, expected, **kwargs):
+        return context_recall_evaluator(
+            input,
+            output,
+            expected,
+            metric_factory=lambda: ContextRecall(llm=_fresh_llm()),
+            **kwargs,
+        )
+
+    experiment = client.experiments.run_experiment(
+        dataset=dataset,
+        task=task,
+        evaluators=[
+            _eval_faithfulness,
+            _eval_answer_relevancy,
+            _eval_context_precision,
+            _eval_context_recall,
+        ],
+        experiment_name="knowflow-v1-evaluation",
+        experiment_description="Ragas evaluation of KnowFlow v1 RAG pipeline",
+    )
+    exp_id = experiment.get("id", "unknown") if isinstance(experiment, dict) else getattr(experiment, "id", "unknown")
+    print(f"\nExperiment completed: {exp_id}")
+    print(f"View dataset experiments: {endpoint}/datasets/{dataset.id}/experiments")
+
+
+if __name__ == "__main__":
+    main()

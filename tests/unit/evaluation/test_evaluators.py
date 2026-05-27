@@ -1,4 +1,6 @@
-"""Unit tests for evaluation evaluators."""
+"""Unit tests for Phoenix-compatible Ragas evaluator adapters."""
+
+from types import SimpleNamespace
 
 from knowflow.evaluation.evaluators import (
     answer_relevancy_evaluator,
@@ -8,33 +10,81 @@ from knowflow.evaluation.evaluators import (
 )
 
 
-def test_faithfulness_evaluator_is_ragas_metric():
-    """faithfulness_evaluator returns a Ragas metric instance with a name."""
-    evaluator = faithfulness_evaluator()
-    assert evaluator is not None
-    assert hasattr(evaluator, "name")
-    assert evaluator.name == "faithfulness"
+class FakeMetric:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def score(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(value=0.75)
 
 
-def test_answer_relevancy_evaluator_is_ragas_metric():
-    """answer_relevancy_evaluator returns a Ragas metric instance."""
-    evaluator = answer_relevancy_evaluator()
-    assert evaluator is not None
-    assert hasattr(evaluator, "name")
-    assert evaluator.name == "answer_relevancy"
+INPUT = {"user_input": "差旅额度是多少？"}
+OUTPUT = {
+    "answer": "每天 500 元。",
+    "selected_context": [{"content": "差旅补贴每天 500 元。"}],
+}
+EXPECTED = {
+    "reference": "每天 500 元。",
+    "reference_contexts": '["差旅补贴每天 500 元。"]',
+}
 
 
-def test_context_precision_evaluator_is_ragas_metric():
-    """context_precision_evaluator returns a Ragas metric instance."""
-    evaluator = context_precision_evaluator()
-    assert evaluator is not None
-    assert hasattr(evaluator, "name")
-    assert evaluator.name == "context_precision"
+def test_faithfulness_evaluator_returns_float_and_maps_context() -> None:
+    metric = FakeMetric()
+
+    result = faithfulness_evaluator(
+        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
+    )
+
+    assert result == 0.75
+    assert isinstance(result, float)
+    assert metric.calls == [{
+        "user_input": "差旅额度是多少？",
+        "response": "每天 500 元。",
+        "retrieved_contexts": ["差旅补贴每天 500 元。"],
+    }]
 
 
-def test_context_recall_evaluator_is_ragas_metric():
-    """context_recall_evaluator returns a Ragas metric instance."""
-    evaluator = context_recall_evaluator()
-    assert evaluator is not None
-    assert hasattr(evaluator, "name")
-    assert evaluator.name == "context_recall"
+def test_answer_relevancy_evaluator_returns_float() -> None:
+    metric = FakeMetric()
+
+    result = answer_relevancy_evaluator(
+        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
+    )
+
+    assert result == 0.75
+    assert metric.calls == [{
+        "user_input": "差旅额度是多少？",
+        "response": "每天 500 元。",
+    }]
+
+
+def test_context_precision_evaluator_uses_reference_answer() -> None:
+    metric = FakeMetric()
+
+    result = context_precision_evaluator(
+        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
+    )
+
+    assert result == 0.75
+    assert metric.calls == [{
+        "user_input": "差旅额度是多少？",
+        "reference": "每天 500 元。",
+        "retrieved_contexts": ["差旅补贴每天 500 元。"],
+    }]
+
+
+def test_context_recall_evaluator_uses_reference_answer() -> None:
+    metric = FakeMetric()
+
+    result = context_recall_evaluator(
+        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
+    )
+
+    assert result == 0.75
+    assert metric.calls == [{
+        "user_input": "差旅额度是多少？",
+        "reference": "每天 500 元。",
+        "retrieved_contexts": ["差旅补贴每天 500 元。"],
+    }]

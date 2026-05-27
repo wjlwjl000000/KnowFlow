@@ -7,8 +7,12 @@ for the experiment task adapter output.
 from __future__ import annotations
 
 import json
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from knowflow.contracts.retrieval import CandidateNode
+from knowflow.contracts.runtime import Citation
 
 
 class RagasDatasetRow(BaseModel):
@@ -43,7 +47,9 @@ class ExperimentTaskOutput(BaseModel):
     Captures the relevant fields from RuntimeResult for evaluation.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     answer: str
-    response_type: str
-    citations: list
-    selected_context: list  # serialized CandidateNode dicts
+    response_type: Literal["grounded_answer", "partial_evidence", "no_evidence"]
+    citations: list[Citation]
+    selected_context: list[CandidateNode]

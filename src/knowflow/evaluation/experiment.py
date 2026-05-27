@@ -35,4 +35,4 @@ def rag_task(
         response_type=result.response_type,
         citations=result.citations,
         selected_context=result.selected_context,
-    ).model_dump()
+    ).model_dump(mode="json")
