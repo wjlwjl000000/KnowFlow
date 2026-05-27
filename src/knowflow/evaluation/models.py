@@ -7,12 +7,15 @@ for the experiment task adapter output.
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 from knowflow.contracts.retrieval import CandidateNode
 from knowflow.contracts.runtime import Citation
+
+
+NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class RagasDatasetRow(BaseModel):
@@ -21,9 +24,9 @@ class RagasDatasetRow(BaseModel):
     Validates that reference_contexts is a valid JSON list.
     """
 
-    user_input: str = Field(min_length=1)
+    user_input: NonEmptyText
     reference_contexts: str  # JSON string that must parse to a list
-    reference: str = Field(min_length=1)
+    reference: NonEmptyText
     persona_name: str
     query_style: str
     query_length: str

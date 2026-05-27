@@ -8,6 +8,7 @@ into a Phoenix dataset.
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 from knowflow.evaluation.models import RagasDatasetRow
@@ -35,7 +36,7 @@ def import_dataset(
         Path to the Ragas CSV file (e.g. knowledge_base/ragas_dataset.csv).
     dataset_client:
         Phoenix client with a ``datasets`` sub-resource that supports
-        ``create_dataset`` and ``add_examples_to_dataset``.
+        ``create_dataset``.
     project_name:
         Phoenix dataset name (project name used to scope the dataset).
     existing_user_inputs:
@@ -64,11 +65,24 @@ def import_dataset(
     if not new_rows:
         return 0
 
-    # Import into Phoenix dataset via client
-    dataset_client.datasets.create_dataset(name=project_name)
-    dataset_client.datasets.add_examples_to_dataset(
-        dataset_name=project_name,
-        examples=new_rows,
-    )
+    examples = [
+        {
+            "input": {"user_input": row["user_input"]},
+            "output": {
+                "reference": row["reference"],
+                "reference_contexts": json.loads(row["reference_contexts"]),
+            },
+            "metadata": {
+                "persona_name": row["persona_name"],
+                "query_style": row["query_style"],
+                "query_length": row["query_length"],
+                "synthesizer_name": row["synthesizer_name"],
+                "test_category": row["test_category"],
+                "source": row["source"],
+            },
+        }
+        for row in new_rows
+    ]
+    dataset_client.datasets.create_dataset(name=project_name, examples=examples)
 
     return len(new_rows)
