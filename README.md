@@ -36,13 +36,23 @@ v1 实现已完成，覆盖完整的 RAG 闭环：文档资产 -> 索引构建 -
 
 ### 安装依赖
 ```bash
-pip install -e .
+pip install -e ".[test]"
+cd frontend && npm install
 ```
 
 ### 配置本地环境变量（不写入值）
 ```bash
 cp .env.example .env
-# 编辑 .env 填写 OPENAI_API_KEY 等
+# 编辑 .env，填写实际 provider 所需变量值；不要提交 .env
+```
+
+运行 experiment 时至少需要以下变量名存在且有真实值：
+
+```text
+CHATGPT_API_KEY
+CHATGPT_BASE_URL
+ZHIPUAI_EMBEDDINGS_API_KEY
+ZHIPUAI_EMBEDDINGS_BASE_URL
 ```
 
 ### 启动 Phoenix
@@ -57,19 +67,20 @@ knowflow-kb init
 
 ### 启动 FastAPI
 ```bash
-uvicorn knowflow.main:app --reload
+python -m uvicorn knowflow.main:app --reload
 ```
 
 ### 启动 Vue 前端
 ```bash
-cd frontend && npm install && npm run dev
+npm --prefix frontend run dev
 ```
 
 ### 导入 dataset 与运行 experiment
 ```bash
-python -m knowflow.evaluation.dataset import
-python -m knowflow.evaluation.experiment run
+python scripts/run_experiment.py
 ```
+
+`scripts/run_experiment.py` 会读取 `knowledge_base/ragas_dataset.csv`，在 Phoenix 中创建 dataset，复用 Runtime RAG 执行 task，并写入四个 Ragas evaluator 的 float 结果。
 
 ## 文档入口
 
@@ -185,12 +196,16 @@ conda activate langchain
 # 全部非外部服务测试
 pytest -v
 
+# Windows 用户目录临时目录无权限时，改用工作区临时目录
+pytest -v --basetemp .test-tmp
+
 # Phoenix / provider 依赖的 smoke tests（单独运行）
 pytest tests/integration/test_phoenix_trace.py -v -m phoenix
 
 # 前端测试
 npm --prefix frontend test -- --run
 npm --prefix frontend run build
+npm --prefix frontend exec playwright test
 ```
 
 ## 存储边界

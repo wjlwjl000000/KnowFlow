@@ -13,6 +13,10 @@ const SSE_EVENTS = [
   'event: result\ndata: {"request_id":"e2e-1","request_status":"completed","response_type":"grounded_answer","answer":"根据《差旅报销制度》，员工出差需提前填写出差申请表。","citations":[{"doc_id":"doc-001","title":"差旅报销制度","source_path":"/policies/travel.md","quote":"员工出差需提前填写出差申请表。"}],"total_tokens":420,"latency_ms":1100}\n\n',
 ]
 
+test.afterEach(async ({ page }) => {
+  await page.close()
+})
+
 async function setupApiMocks(page: import('@playwright/test').Page) {
   // Mock POST /api/ask
   await page.route('**/api/ask', async (route, request) => {
@@ -50,13 +54,17 @@ async function fillQuestion(page: import('@playwright/test').Page, text: string)
   await expect(button).toBeEnabled({ timeout: 5000 })
 }
 
+async function openApp(page: import('@playwright/test').Page) {
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+}
+
 for (const [name, viewport] of Object.entries(VIEWPORTS)) {
   test.describe(`Ask page at ${name} (${viewport.width}x${viewport.height})`, () => {
     test.use({ viewport })
 
     test('no horizontal overflow', async ({ page }) => {
       await setupApiMocks(page)
-      await page.goto('/', { waitUntil: 'networkidle' })
+      await openApp(page)
 
       await fillQuestion(page, '差旅报销需要什么材料？')
       await page.click('button:has-text("提问")')
@@ -76,7 +84,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
 
     test('status, answer, and citations do not overlap', async ({ page }) => {
       await setupApiMocks(page)
-      await page.goto('/', { waitUntil: 'networkidle' })
+      await openApp(page)
 
       await fillQuestion(page, '差旅报销需要什么材料？')
       await page.click('button:has-text("提问")')
@@ -107,7 +115,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
 
     test('trace link appears after submission', async ({ page }) => {
       await setupApiMocks(page)
-      await page.goto('/', { waitUntil: 'networkidle' })
+      await openApp(page)
 
       // Before submitting, no trace link
       await expect(
@@ -154,7 +162,7 @@ for (const [name, viewport] of Object.entries(VIEWPORTS)) {
         })
       })
 
-      await page.goto('/', { waitUntil: 'networkidle' })
+      await openApp(page)
       await fillQuestion(page, 'test')
       await page.click('button:has-text("提问")')
 

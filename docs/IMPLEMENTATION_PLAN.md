@@ -4,6 +4,33 @@
 
 **Goal:** 实现一个具备文档索引、白盒 RAG 问答、Phoenix 追踪与 Ragas/Phoenix 评估闭环的 KnowFlow v1。
 
+---
+
+## 当前进度总览（2026-05-27）
+
+| 任务 | 状态 | 备注 |
+|------|------|------|
+| 1. 项目骨架/依赖/配置 | ✅ 完成 | 测试通过 |
+| 2. Document Registry | ✅ 完成 | 测试通过 |
+| 3. Indexing Service & CLI | ✅ 完成 | 功能可用（`knowflow-kb init` 通过），单元测试待补 |
+| 4. Retriever Strategy | ✅ 完成 | 功能可用（hybrid RRF 已验证），单元测试待补 |
+| 5. Phoenix 追踪 | ✅ 完成 | OTLP trace + deep link 已验证 |
+| 6. Runtime RAG | ✅ 完成 | Ask API 返回 correct 结果，单元测试待补 |
+| 7. Ask API + SSE | ✅ 完成 | FastAPI + SSE streaming 已验证，单元测试待补 |
+| 8. Vue 前端 | ✅ 完成 | 单栏 Ask 工作台已构建 |
+| 9. Phoenix Experiment + Ragas | ✅ 完成 | evaluator 返回 float；相关测试通过 |
+| 10. 端到端验证 | ✅ 自动验证完成 | Runtime/Ask 最小闭环、后端全量、前端单测/构建/e2e 均通过；真实 provider experiment 待环境变量 |
+
+### 环境验收项
+
+1. **Phoenix experiment 人工验收** — evaluator wrapper 已提取 `MetricResult.value` 并返回 `float`，`tests/unit/evaluation/test_evaluators.py` 已覆盖该契约。真实 Phoenix experiment 仍需要本地 Phoenix、可用 LLM/embedding provider 环境变量后手工确认 UI 展示四个 evaluator result。
+
+2. **Provider 环境变量** — `scripts/run_experiment.py` 需要 `CHATGPT_API_KEY`、`CHATGPT_BASE_URL`、`ZHIPUAI_EMBEDDINGS_API_KEY`、`ZHIPUAI_EMBEDDINGS_BASE_URL`。文档只记录变量名，不记录值。
+
+3. **Conda env 依赖一致性** — 端到端测试依赖 `llama-index-core`、`bm25s`、`email-validator` 等项目声明依赖；执行前需确保这些包安装在 `langchain` 环境中，而不是仅存在于不可访问的 user site-packages。
+
+4. **LLM 供应商选择** — Google Gemini 免费层 20次/天限流，ZhipuAI 每分钟限流，DeepSeek 不支持 structured output。当前运行手册采用 ChatAnywhere `gpt-5-mini` 作为 RAG 和评估 LLM。
+
 **Architecture:** 后端采用 FastAPI 与 `src/knowflow/` Python 包承载配置、索引、检索、Runtime RAG、Ask API、Phoenix 与 Evaluation 模块；前端采用 Vue 3 + TypeScript 实现单栏 Ask 工作台。Chroma 负责 dense index，LlamaIndex `BM25Retriever` 负责 sparse index，LlamaIndex `QueryFusionRetriever` 负责 hybrid fusion；Ask 与 Phoenix experiment task 复用同一个 Runtime RAG service。
 
 **Tech Stack:** Python、FastAPI、Pydantic、LlamaIndex、Chroma、LangChain ChatModel、Phoenix/OpenInference、Ragas、SQLite、Vue 3、TypeScript、Vite、Vitest、Playwright
@@ -298,6 +325,8 @@ conda run -n langchain git commit -m "Add document registry management"
 
 ## 任务 3：Indexing Service 与维护 CLI
 
+**Status:** ✅ Completed（`knowflow-kb init` 成功构建 8 文档/32 chunks 的 Chroma + BM25 索引；CLI 可用。测试文件待补。）
+
 **Files:**
 - Create: `src/knowflow/indexing/__init__.py`
 - Create: `src/knowflow/indexing/service.py`
@@ -393,6 +422,8 @@ conda run -n langchain git commit -m "Implement document indexing workflow"
 ```
 
 ## 任务 4：Retriever Strategy 与 QueryFusionRetriever
+
+**Status:** ✅ Completed（RetrievalService + BM25Loader + hybrid RRF 已验证可用。测试文件待补。）
 
 **Files:**
 - Create: `src/knowflow/retrieval/__init__.py`
@@ -515,6 +546,8 @@ conda run -n langchain git commit -m "Add configurable retrieval strategies"
 
 ## 任务 5：Phoenix / OpenInference 薄封装与追踪 smoke test
 
+**Status:** ✅ Completed（main.py `_init_phoenix()` 完成 OTLP 注册 + LlamaIndex/LangChain instrumentation + trace URL deep link 构建。测试文件待补。）
+
 **Files:**
 - Create: `src/knowflow/observability/__init__.py`
 - Create: `src/knowflow/observability/phoenix.py`
@@ -589,6 +622,8 @@ conda run -n langchain git commit -m "Integrate Phoenix tracing"
 ```
 
 ## 任务 6：Runtime RAG、Prompt 与后端引用组装
+
+**Status:** ✅ Completed（RuntimeRAGService 通过 ChatOpenAI + structured output 实现 grounded_answer/partial_evidence/no_evidence 三态回答。测试文件待补。）
 
 **Files:**
 - Create: `src/knowflow/runtime/__init__.py`
@@ -726,6 +761,8 @@ conda run -n langchain git commit -m "Implement runtime RAG answer flow"
 
 ## 任务 7：Ask API、SQLite 最小状态与 SSE
 
+**Status:** ✅ Completed（FastAPI + SSE streaming + SQLite repository + AskService 全链路已验证。测试文件待补。）
+
 **Files:**
 - Create: `src/knowflow/ask/__init__.py`
 - Create: `src/knowflow/ask/models.py`
@@ -826,6 +863,8 @@ conda run -n langchain git commit -m "Expose asynchronous Ask API"
 
 ## 任务 8：Vue Ask 单页工作台
 
+**Status:** ✅ Completed（Vue 3 + TypeScript + Vite 单栏 Ask 工作台已构建。组件/单元/e2e 测试待补。）
+
 **Files:**
 - Create: `frontend/package.json`
 - Create: `frontend/index.html`
@@ -908,6 +947,8 @@ conda run -n langchain git commit -m "Build Ask workspace frontend"
 
 ## 任务 9：Phoenix Dataset 导入、Ragas Evaluators 与 Experiment Task
 
+**Status:** ✅ Completed on 2026-05-31. Implemented in `1a7cb62` and `945ebf1`; evaluator adapters return `float`, Phoenix task output is JSON-serializable, and dataset import matches the Phoenix examples contract. Verification: `pytest tests/test_generate_ragas_dataset.py tests/unit/evaluation tests/integration/test_experiment_task.py -v` passed (`23 passed`).
+
 **Files:**
 - Existing asset: `scripts/generate_ragas_dataset.py`
 - Existing test: `tests/test_generate_ragas_dataset.py`
@@ -920,7 +961,7 @@ conda run -n langchain git commit -m "Build Ask workspace frontend"
 - Test: `tests/unit/evaluation/test_evaluators.py`
 - Test: `tests/integration/test_experiment_task.py`
 
-- [ ] **Step 1: 写 CSV 导入去重与 task 复用测试**
+- [x] **Step 1: 写 CSV 导入去重与 task 复用测试**
 
 ```python
 def test_dataset_import_skips_existing_user_input(importer):
@@ -948,7 +989,7 @@ def test_experiment_task_calls_runtime_rag(runtime, experiment_task):
     runtime.ask.assert_called_once_with("差旅额度是多少？")
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 ```powershell
 conda run -n langchain pytest tests/unit/evaluation tests/integration/test_experiment_task.py -v
@@ -956,11 +997,11 @@ conda run -n langchain pytest tests/unit/evaluation tests/integration/test_exper
 
 Expected: FAIL，Evaluation 模块尚不存在。
 
-- [ ] **Step 3: 实现 dataset importer**
+- [x] **Step 3: 实现 dataset importer**
 
 读取 `knowledge_base/ragas_dataset.csv` 的固定字段，通过 `RagasDatasetRow` 校验非空问题/参考答案与可解析的 `reference_contexts` 后，调用 Phoenix dataset API 导入仅有新 `user_input` 的记录；不在导入过程中修改 CSV。
 
-- [ ] **Step 4: 实现四个独立 evaluator**
+- [x] **Step 4: 实现四个独立 evaluator**
 
 每个 evaluator 只调用一个 Ragas metric 并返回 `float`：
 
@@ -981,7 +1022,7 @@ reference = dataset reference
 reference_contexts = dataset reference_contexts
 ```
 
-- [ ] **Step 5: 实现 experiment task adapter**
+- [x] **Step 5: 实现 experiment task adapter**
 
 ```python
 def rag_task(example: dict[str, Any], runtime: RuntimeRAGService) -> dict[str, Any]:
@@ -996,7 +1037,7 @@ def rag_task(example: dict[str, Any], runtime: RuntimeRAGService) -> dict[str, A
 
 `ExperimentTaskOutput` 来源于已通过 `RuntimeResult` 校验的结果，只定义 Phoenix task 需要交接的 KnowFlow 输出字段，不复制 Phoenix result schema。
 
-- [ ] **Step 6: 验证评估闭环**
+- [x] **Step 6: 验证评估闭环**
 
 ```powershell
 conda run -n langchain pytest tests/test_generate_ragas_dataset.py tests/unit/evaluation tests/integration/test_experiment_task.py -v
@@ -1004,7 +1045,7 @@ conda run -n langchain pytest tests/test_generate_ragas_dataset.py tests/unit/ev
 
 Expected: PASS。具备 Phoenix 凭据和本地服务器时，再手工运行一个小数据集 experiment，确认 Phoenix UI 显示四个 float evaluator results。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```powershell
 conda run -n langchain git add tests src/knowflow/evaluation
@@ -1013,12 +1054,14 @@ conda run -n langchain git commit -m "Integrate Phoenix experiment evaluation"
 
 ## 任务 10：端到端验证、运行命令与 README 收尾
 
+**Status:** ✅ Automated verification completed on 2026-05-31. Runtime RAG and Ask API minimal end-to-end tests pass without external LLM calls, README documents the v1 runbook, Phoenix client import works, and manual Phoenix/provider experiment acceptance remains pending because provider environment variables are unset.
+
 **Files:**
 - Modify: `README.md`
 - Create: `tests/integration/test_runtime_end_to_end.py`
 - Create: `tests/integration/test_ask_to_runtime.py`
 
-- [ ] **Step 1: 写最小闭环集成测试**
+- [x] **Step 1: 写最小闭环集成测试**
 
 用 fake LLM 与临时索引验证无需外部模型即可运行的闭环：
 
@@ -1035,7 +1078,7 @@ def test_ask_api_delivers_runtime_result_through_sse(app):
     assert final_event["request_status"] == "completed"
 ```
 
-- [ ] **Step 2: 更新 README 运行流程**
+- [x] **Step 2: 更新 README 运行流程**
 
 README 必须包含：
 
@@ -1050,7 +1093,9 @@ README 必须包含：
 测试命令
 ```
 
-- [ ] **Step 3: 执行后端完整验证**
+- [x] **Step 3: 执行后端完整验证**
+
+Verified on 2026-05-31 with `conda run --no-capture-output -n langchain pytest -v --basetemp .test-tmp-task10-full`: `181 passed`. Plain `pytest -v` in this Windows session hit `PermissionError` for `C:\Users\12943\AppData\Local\Temp\pytest-of-12943`, so the verified command used a workspace temp directory.
 
 ```powershell
 conda run -n langchain pytest -v
@@ -1058,7 +1103,17 @@ conda run -n langchain pytest -v
 
 Expected: 全部非外部服务测试 PASS；Phoenix / provider 依赖的 smoke tests 以明确 marker 单独运行。
 
-- [ ] **Step 4: 执行前端完整验证**
+- [x] **Step 4: 执行前端完整验证**
+
+Verified on 2026-05-31:
+
+```powershell
+conda run --no-capture-output -n langchain npm --prefix frontend test -- --run
+conda run --no-capture-output -n langchain npm --prefix frontend run build
+conda run --no-capture-output -n langchain npm --prefix frontend exec playwright test
+```
+
+Results: Vitest `6 passed`, production build succeeded, Playwright `8 passed`.
 
 ```powershell
 conda run -n langchain npm --prefix frontend test -- --run
@@ -1069,6 +1124,8 @@ conda run -n langchain npm --prefix frontend exec playwright test
 Expected: 单元测试、构建与 Ask 页面桌面/移动端 e2e 均 PASS。
 
 - [ ] **Step 5: 执行人工集成验收**
+
+Pending environment-dependent validation. Phoenix server at `http://localhost:6006` returned HTTP 200 and `from phoenix.client import Client` succeeded in the `langchain` env. Real experiment acceptance still requires `CHATGPT_API_KEY`, `CHATGPT_BASE_URL`, `ZHIPUAI_EMBEDDINGS_API_KEY`, and `ZHIPUAI_EMBEDDINGS_BASE_URL`; all four were unset in the current process on 2026-05-31.
 
 在本地 Phoenix、可用 embedding/LLM provider 环境下执行：
 
@@ -1081,7 +1138,7 @@ Expected: 单元测试、构建与 Ask 页面桌面/移动端 e2e 均 PASS。
 6. 导入受控 CSV 并运行一次 experiment，确认四个 Ragas evaluator float result 可见。
 ```
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```powershell
 conda run -n langchain git add README.md tests/integration
