@@ -16,7 +16,6 @@ import pandas as pd
 from dotenv import load_dotenv
 load_dotenv()
 
-import httpx
 from phoenix.client import Client
 
 from knowflow.config import load_runtime_config, resolve_embedding_env
@@ -96,9 +95,7 @@ def main() -> None:
     project_name = cfg.phoenix.project_name
 
     print(f"Connecting to Phoenix at {endpoint}...")
-    transport = httpx.HTTPTransport(retries=1)
-    http_client = httpx.Client(transport=transport, base_url=endpoint, timeout=60)
-    client = Client(http_client=http_client)
+    client = Client(base_url=endpoint)
 
     # Upload dataset via dataframe
     ds_name = f"{project_name}-{int(time.time())}"
