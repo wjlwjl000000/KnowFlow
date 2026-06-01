@@ -7,10 +7,11 @@ Usage::
 
 from __future__ import annotations
 
-import csv
+import ast
 import json
 import time
 from pathlib import Path
+from typing import Any, TextIO
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -33,6 +34,59 @@ from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.core import Settings
 from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
+
+
+def _parse_reference_contexts(value: str) -> list[str]:
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        parsed = ast.literal_eval(value)
+    if not isinstance(parsed, list):
+        raise ValueError("reference_contexts must be a list")
+    return [str(item) for item in parsed]
+
+
+def _clean_value(value: Any) -> str:
+    if pd.isna(value):
+        return ""
+    return str(value).strip()
+
+
+def _prepare_dataset_examples(
+    csv_path: str | Path | TextIO,
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    df = pd.read_csv(csv_path, encoding="utf-8-sig", keep_default_na=False)
+    df = df.rename(columns=lambda column: str(column).lstrip("\ufeff"))
+    df = df.head(limit)
+
+    examples: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        metadata = {
+            key: _clean_value(row.get(key, ""))
+            for key in (
+                "persona_name",
+                "query_style",
+                "query_length",
+                "synthesizer_name",
+                "test_category",
+                "source",
+            )
+        }
+        metadata = {key: value for key, value in metadata.items() if value}
+
+        examples.append({
+            "input": {"user_input": _clean_value(row["user_input"])},
+            "output": {
+                "reference": _clean_value(row["reference"]),
+                "reference_contexts": _parse_reference_contexts(
+                    _clean_value(row["reference_contexts"])
+                ),
+            },
+            "metadata": metadata,
+        })
+    return examples
 
 
 def _build_rag_service():
@@ -83,9 +137,8 @@ def _make_task(runtime: RuntimeRAGService):
 def main() -> None:
     print("Loading dataset...")
     csv_path = Path("knowledge_base/ragas_dataset.csv")
-    df = pd.read_csv(csv_path, encoding="utf-8-sig")
-    df = df.head(10)
-    print(f"  {len(df)} rows loaded (limited to 10)")
+    examples = _prepare_dataset_examples(csv_path, limit=10)
+    print(f"  {len(examples)} rows loaded (limited to 10)")
 
     print("Building RAG service...")
     runtime, cfg = _build_rag_service()
@@ -102,9 +155,7 @@ def main() -> None:
     print(f"Uploading dataset '{ds_name}'...")
     dataset = client.datasets.create_dataset(
         name=ds_name,
-        dataframe=df,
-        input_keys=["user_input"],
-        output_keys=["reference", "reference_contexts"],
+        examples=examples,
     )
     print(f"  Dataset: {dataset.id} ({dataset.example_count} examples)")
 
