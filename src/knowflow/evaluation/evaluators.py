@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 from collections.abc import Callable
 from typing import Any
 
@@ -13,8 +15,40 @@ def _context_contents(output: dict[str, Any]) -> list[str]:
     return [context["content"] for context in output["selected_context"]]
 
 
+def _close_async_client(obj: Any) -> None:
+    close = getattr(obj, "close", None)
+    if not callable(close) or not inspect.iscoroutinefunction(close):
+        return
+    try:
+        asyncio.run(close())
+    except RuntimeError:
+        return
+
+
+def _close_metric_clients(metric: Any) -> None:
+    targets = [
+        metric,
+        getattr(metric, "client", None),
+        getattr(metric, "llm", None),
+        getattr(getattr(metric, "llm", None), "client", None),
+        getattr(getattr(getattr(metric, "llm", None), "client", None), "client", None),
+        getattr(metric, "embeddings", None),
+        getattr(getattr(metric, "embeddings", None), "client", None),
+    ]
+    seen: set[int] = set()
+    for target in targets:
+        if target is None or id(target) in seen:
+            continue
+        seen.add(id(target))
+        _close_async_client(target)
+
+
 def _score(metric_factory: MetricFactory, **inputs: Any) -> float:
-    return float(metric_factory().score(**inputs).value)
+    metric = metric_factory()
+    try:
+        return float(metric.score(**inputs).value)
+    finally:
+        _close_metric_clients(metric)
 
 
 def faithfulness_evaluator(

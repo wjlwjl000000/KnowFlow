@@ -19,6 +19,35 @@ class FakeMetric:
         return SimpleNamespace(value=0.75)
 
 
+class FakeAsyncClient:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class FakeMetricWithAsyncClient(FakeMetric):
+    def __init__(self) -> None:
+        super().__init__()
+        self.client = FakeAsyncClient()
+
+
+class FakeFailingAsyncClient:
+    def __init__(self) -> None:
+        self.close_attempted = False
+
+    async def close(self) -> None:
+        self.close_attempted = True
+        raise RuntimeError("Event loop is closed")
+
+
+class FakeMetricWithFailingAsyncClient(FakeMetric):
+    def __init__(self) -> None:
+        super().__init__()
+        self.client = FakeFailingAsyncClient()
+
+
 INPUT = {"user_input": "差旅额度是多少？"}
 OUTPUT = {
     "answer": "每天 500 元。",
@@ -88,3 +117,25 @@ def test_context_recall_evaluator_uses_reference_answer() -> None:
         "reference": "每天 500 元。",
         "retrieved_contexts": ["差旅补贴每天 500 元。"],
     }]
+
+
+def test_evaluator_closes_metric_async_client() -> None:
+    metric = FakeMetricWithAsyncClient()
+
+    result = faithfulness_evaluator(
+        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
+    )
+
+    assert result == 0.75
+    assert metric.client.closed is True
+
+
+def test_evaluator_ignores_async_client_close_failure() -> None:
+    metric = FakeMetricWithFailingAsyncClient()
+
+    result = faithfulness_evaluator(
+        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
+    )
+
+    assert result == 0.75
+    assert metric.client.close_attempted is True

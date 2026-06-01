@@ -109,7 +109,7 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
 _PROVIDER_ENV_MAP: dict[str, tuple[str, str]] = {
     "google": ("GOOGLE_API_KEY", "GOOGLE_BASE_URL"),
     "zhipuai": ("ZHIPUAI_EMBEDDINGS_API_KEY", "ZHIPUAI_EMBEDDINGS_BASE_URL"),
-    "openai": ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "openai": ("CHATGPT_API_KEY", "CHATGPT_BASE_URL"),
 }
 
 
@@ -121,7 +121,7 @@ def resolve_llm_env(llm_config: LLMConfig) -> tuple[str, str]:
     if prefix == "google":
         api_key_env, base_url_env = "GOOGLE_API_KEY", "GOOGLE_BASE_URL"
     elif prefix == "openai":
-        api_key_env, base_url_env = "OPENAI_API_KEY", "OPENAI_BASE_URL"
+        api_key_env, base_url_env = "CHATGPT_API_KEY", "CHATGPT_BASE_URL"
     else:
         api_key_env = f"{prefix.upper()}_API_KEY"
         base_url_env = f"{prefix.upper()}_BASE_URL"

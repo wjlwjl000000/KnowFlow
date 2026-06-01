@@ -21,8 +21,8 @@ context:
 response:
   partial_evidence_top_n: 3
 llm:
-  provider: google
-  model: gemini-3.5-flash
+  provider: openai
+  model: gpt-5-mini
   prompt_id: answer_v1
   context_window: 128000
 phoenix:

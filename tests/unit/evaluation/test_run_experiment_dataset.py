@@ -52,3 +52,38 @@ def test_prepare_dataset_examples_normalizes_csv_compatibility_fields():
             },
         }
     ]
+
+
+def test_make_ragas_llm_sets_large_structured_output_limit(monkeypatch):
+    module = _load_run_experiment_module()
+    calls = []
+
+    class FakeAsyncOpenAI:
+        def __init__(self, *, api_key, base_url):
+            self.api_key = api_key
+            self.base_url = base_url
+
+    def fake_llm_factory(model, *, client, max_tokens):
+        calls.append({
+            "model": model,
+            "client": client,
+            "max_tokens": max_tokens,
+        })
+        return "llm"
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://example.test/v1")
+    monkeypatch.setattr(module, "AsyncOpenAI", FakeAsyncOpenAI)
+    monkeypatch.setattr(module, "llm_factory", fake_llm_factory)
+
+    result = module._make_ragas_llm(
+        model="deepseek-v4-flash",
+        api_key_env="DEEPSEEK_API_KEY",
+        base_url_env="DEEPSEEK_BASE_URL",
+    )
+
+    assert result == "llm"
+    assert calls[0]["model"] == "deepseek-v4-flash"
+    assert calls[0]["client"].api_key == "test-key"
+    assert calls[0]["client"].base_url == "https://example.test/v1"
+    assert calls[0]["max_tokens"] >= 8192

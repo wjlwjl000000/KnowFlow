@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, TextIO
@@ -17,7 +18,10 @@ import pandas as pd
 from dotenv import load_dotenv
 load_dotenv()
 
+from openai import AsyncOpenAI
 from phoenix.client import Client
+from ragas.embeddings.base import embedding_factory
+from ragas.llms import llm_factory
 
 from knowflow.config import load_runtime_config, resolve_embedding_env
 from knowflow.evaluation.evaluators import (
@@ -34,6 +38,10 @@ from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.core import Settings
 from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
+
+
+RAGAS_EVALUATOR_MAX_TOKENS = 8192
+EXPERIMENT_DATASET_LIMIT = 10
 
 
 def _parse_reference_contexts(value: str) -> list[str]:
@@ -89,6 +97,17 @@ def _prepare_dataset_examples(
     return examples
 
 
+def _make_ragas_llm(*, model: str, api_key_env: str, base_url_env: str):
+    return llm_factory(
+        model,
+        client=AsyncOpenAI(
+            api_key=os.environ[api_key_env],
+            base_url=os.environ[base_url_env],
+        ),
+        max_tokens=RAGAS_EVALUATOR_MAX_TOKENS,
+    )
+
+
 def _build_rag_service():
     cfg = load_runtime_config("configs/config.yaml")
     kb_root = Path(cfg.knowledge_base.root)
@@ -137,8 +156,8 @@ def _make_task(runtime: RuntimeRAGService):
 def main() -> None:
     print("Loading dataset...")
     csv_path = Path("knowledge_base/ragas_dataset.csv")
-    examples = _prepare_dataset_examples(csv_path, limit=10)
-    print(f"  {len(examples)} rows loaded (limited to 10)")
+    examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
+    print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
     print("Building RAG service...")
     runtime, cfg = _build_rag_service()
@@ -166,10 +185,6 @@ def main() -> None:
     from ragas.metrics.collections.answer_relevancy import AnswerRelevancy
     from ragas.metrics.collections.context_precision import ContextPrecisionWithReference
     from ragas.metrics.collections.context_recall import ContextRecall
-    from openai import AsyncOpenAI
-    from ragas.llms import llm_factory
-    from ragas.embeddings.base import embedding_factory
-    import os
 
     # Phoenix runs evaluations concurrently in a thread pool.  Ragas .score()
     # internally calls asyncio.run(ascore()) which triggers agenerate() on the
@@ -177,12 +192,10 @@ def main() -> None:
     # conflicts with the async client.
 
     def _fresh_llm():
-        return llm_factory(
-            "gpt-5-mini",
-            client=AsyncOpenAI(
-                api_key=os.environ["CHATGPT_API_KEY"],
-                base_url=os.environ["CHATGPT_BASE_URL"],
-            ),
+        return _make_ragas_llm(
+            model="deepseek-v4-flash",
+            api_key_env="DEEPSEEK_API_KEY",
+            base_url_env="DEEPSEEK_BASE_URL",
         )
 
     def _fresh_embeddings():
