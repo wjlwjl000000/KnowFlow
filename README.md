@@ -11,7 +11,7 @@ KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与
 
 ## 当前状态
 
-v1 实现已完成，覆盖完整的 RAG 闭环：文档资产 -> 索引构建 -> 问答检索 -> 上下文选择 -> LLM 判断与生成 -> 后端引用 -> Phoenix Trace -> Phoenix Dataset / Experiment / Ragas Evaluation。
+v1 MVP 已完成并归档，覆盖完整的 RAG 闭环：文档资产 -> 索引构建 -> 问答检索 -> 上下文选择 -> LLM 判断与生成 -> 后端引用 -> Phoenix Trace -> Phoenix Dataset / Experiment / Ragas Evaluation。
 
 已实现的模块：
 
@@ -51,6 +51,8 @@ cp .env.example .env
 ```text
 CHATGPT_API_KEY
 CHATGPT_BASE_URL
+DEEPSEEK_API_KEY
+DEEPSEEK_BASE_URL
 ZHIPUAI_EMBEDDINGS_API_KEY
 ZHIPUAI_EMBEDDINGS_BASE_URL
 ```
@@ -87,7 +89,7 @@ KnowFlow 前端不提供 experiment 启动入口。`scripts/run_experiment.py` �
 - [PRD](docs/PRD.md)：产品定位、范围和验收标准
 - [ARCHITECTURE](docs/ARCHITECTURE.md)：系统架构、模块划分和依赖方向
 - [Spec Index](docs/specs/00_index.md)：模块级设计文档入口
-- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)：v1 实施顺序、文件边界和验证步骤
+- [Archived Implementation Plan](docs/archive/IMPLEMENTATION_PLAN_v1_MVP_COMPLETED.md)：v1 实施顺序、文件边界和验证记录
 
 主要模块 spec：
 
