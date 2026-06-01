@@ -9,7 +9,7 @@ const VIEWPORTS = {
 const SSE_EVENTS = [
   'event: status\ndata: {"request_id":"e2e-1","request_status":"running","stage":"retrieving"}\n\n',
   'event: status\ndata: {"request_id":"e2e-1","request_status":"running","stage":"generating"}\n\n',
-  'event: trace\ndata: {"request_id":"e2e-1","trace_url":"http://localhost:6006/projects/knowflow/traces/e2e-trace"}\n\n',
+  'event: trace\ndata: {"request_id":"e2e-1","trace_url":"http://localhost:6006/redirects/traces/e2e-trace"}\n\n',
   'event: result\ndata: {"request_id":"e2e-1","request_status":"completed","response_type":"grounded_answer","answer":"根据《差旅报销制度》，员工出差需提前填写出差申请表。","citations":[{"doc_id":"doc-001","title":"差旅报销制度","source_path":"/policies/travel.md","quote":"员工出差需提前填写出差申请表。"}],"total_tokens":420,"latency_ms":1100}\n\n',
 ]
 

@@ -33,8 +33,8 @@ def _init_phoenix(cfg):
         )
         from knowflow.observability.phoenix import PhoenixIntegration
 
-        def _trace_url_builder(endpoint: str, project_name: str, trace_id: str) -> str:
-            return f"{endpoint}/projects/{project_name}/traces/{trace_id}"
+        def _trace_url_builder(endpoint: str, _project_name: str, trace_id: str) -> str:
+            return f"{endpoint}/redirects/traces/{trace_id}"
 
         phoenix = PhoenixIntegration(
             endpoint=cfg.phoenix.endpoint,

@@ -113,7 +113,7 @@ describe('App', () => {
     await fireEvent(() => {
       capturedHandlers?.onTrace?.({
         request_id: 'test-1',
-        trace_url: 'http://localhost:6006/projects/test/traces/test-trace',
+        trace_url: 'http://localhost:6006/redirects/traces/test-trace',
       } as TraceEvent)
     })
 

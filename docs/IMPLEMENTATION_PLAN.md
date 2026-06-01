@@ -19,7 +19,7 @@
 | 7. Ask API + SSE | ✅ 完成 | FastAPI + SSE streaming 已验证，单元测试待补 |
 | 8. Vue 前端 | ✅ 完成 | 单栏 Ask 工作台已构建 |
 | 9. Phoenix Experiment + Ragas | ✅ 完成 | evaluator 返回 float；相关测试通过 |
-| 10. 端到端验证 | ✅ 自动验证完成 | Runtime/Ask 最小闭环、后端全量、前端单测/构建/e2e 均通过；真实 provider experiment 待环境变量 |
+| 10. 端到端验证 | ⚠️ 人工验收收尾 | Step 5 的 1-4 已人工通过；Phoenix trace link 改用 `/redirects/traces/{trace_id}`；真实 provider experiment 待环境变量与人工运行 |
 
 ### 环境验收项
 
@@ -1125,17 +1125,17 @@ Expected: 单元测试、构建与 Ask 页面桌面/移动端 e2e 均 PASS。
 
 - [ ] **Step 5: 执行人工集成验收**
 
-Pending environment-dependent validation. Phoenix server at `http://localhost:6006` returned HTTP 200 and `from phoenix.client import Client` succeeded in the `langchain` env. Real experiment acceptance still requires `CHATGPT_API_KEY`, `CHATGPT_BASE_URL`, `ZHIPUAI_EMBEDDINGS_API_KEY`, and `ZHIPUAI_EMBEDDINGS_BASE_URL`; all four were unset in the current process on 2026-05-31.
+部分通过。2026-06-01 已人工确认下方 1-4 项通过，本次不评价系统答案正确性。Ask 页面 Trace 外链原先使用 `/projects/{project_name}/traces/{trace_id}`，但 Phoenix 15.10.1 的 trace OTEL ID 入口是 `/redirects/traces/{trace_id}`；`/projects/{projectId}/traces/{traceId}` 里的 `projectId` 是 Phoenix 内部 project node id，不是 KnowFlow 配置的 project name。真实 experiment 验收仍需要 `CHATGPT_API_KEY`、`CHATGPT_BASE_URL`、`ZHIPUAI_EMBEDDINGS_API_KEY` 和 `ZHIPUAI_EMBEDDINGS_BASE_URL`。
 
 在本地 Phoenix、可用 embedding/LLM provider 环境下执行：
 
 ```text
-1. `knowflow-kb init` 构建全部文档索引。
-2. Ask 页面提出一个有依据问题，确认答案、citations、total tokens、latency 和 Trace 外链。
-3. 提出一个仅有相关片段但不足以回答的问题，确认 partial_evidence 只展示配置前 N 条引用。
-4. 提出无 active 检索结果的问题，确认 no_evidence 且不调用 LLM。
-5. 进入 Phoenix，确认最终 retrieval candidate documents、prompt/messages、LLM span、token 与 latency 可见。
-6. 导入受控 CSV 并运行一次 experiment，确认四个 Ragas evaluator float result 可见。
+1. [x] `knowflow-kb init` 构建全部文档索引。
+2. [x] Ask 页面提出一个有依据问题，确认答案、citations、total tokens、latency 和 Trace 外链。
+3. [x] 提出一个仅有相关片段但不足以回答的问题，确认 partial_evidence 只展示配置前 N 条引用。
+4. [x] 提出无 active 检索结果的问题，确认 no_evidence 且不调用 LLM。
+5. [ ] 进入 Phoenix，确认最终 retrieval candidate documents、prompt/messages、LLM span、token 与 latency 可见。
+6. [ ] 通过 `python scripts/run_experiment.py` 导入受控 CSV 并运行一次 experiment，再到 Phoenix Datasets -> Experiments 查看四个 Ragas evaluator float result。
 ```
 
 - [x] **Step 6: 提交**

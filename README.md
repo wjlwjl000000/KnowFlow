@@ -80,7 +80,7 @@ npm --prefix frontend run dev
 python scripts/run_experiment.py
 ```
 
-`scripts/run_experiment.py` 会读取 `knowledge_base/ragas_dataset.csv`，在 Phoenix 中创建 dataset，复用 Runtime RAG 执行 task，并写入四个 Ragas evaluator 的 float 结果。
+KnowFlow 前端不提供 experiment 启动入口。`scripts/run_experiment.py` 会读取 `knowledge_base/ragas_dataset.csv`，在 Phoenix 中创建 dataset，复用 Runtime RAG 执行 task，并写入四个 Ragas evaluator 的 float 结果。脚本完成后，在 Phoenix 的 Datasets 页面打开对应 dataset，再进入 Experiments 查看 evaluator results。
 
 ## 文档入口
 
