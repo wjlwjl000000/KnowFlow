@@ -28,6 +28,15 @@ def _strip_frontmatter(text: str) -> str:
     return re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", text, count=1, flags=re.DOTALL)
 
 
+def _strip_html_comments(text: str) -> str:
+    """Remove HTML comment blocks (``<!-- ... -->``) from *text*.
+
+    These are boilerplate disclaimers that carry no retrieval value and
+    can cause embedding API errors when they form the sole content of a chunk.
+    """
+    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+
+
 def _content_without_heading(text: str) -> str:
     """Return *text* with the first line (heading) removed.
 
@@ -257,7 +266,7 @@ class IndexingService:
 
         # Strip YAML frontmatter before parsing
         for document in documents:
-            document.set_content(_strip_frontmatter(document.text))
+            document.set_content(_strip_html_comments(_strip_frontmatter(document.text)))
 
         nodes = self._parser.get_nodes_from_documents(documents)
 

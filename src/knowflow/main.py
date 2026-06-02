@@ -78,7 +78,7 @@ def create_app() -> FastAPI:
         model = "text-embedding-3-small"
     else:
         model = cfg.embedding.model
-    embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
+    embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
 
     # Vector store
     from llama_index.vector_stores.chroma import ChromaVectorStore

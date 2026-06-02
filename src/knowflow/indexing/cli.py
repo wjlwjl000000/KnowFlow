@@ -116,7 +116,7 @@ def _load_service(config_path: Path):
     if cfg.parser.type == "markdown":
         from llama_index.core.node_parser import MarkdownNodeParser
         parser = MarkdownNodeParser(
-            header_path_separator=cfg.parser.header_path_separator,
+            header_path_separator="/",
         )
     else:
         from llama_index.core.node_parser import SentenceSplitter
@@ -144,7 +144,7 @@ def _load_service(config_path: Path):
         model = "text-embedding-3-small"
     else:
         model = cfg.embedding.model
-    embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
+    embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
 
     vector_adapter = ChromaAdapter(persist_dir / "chroma", embed_model)
     bm25_adapter = BM25Adapter(persist_dir / "bm25")
