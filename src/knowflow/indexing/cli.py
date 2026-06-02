@@ -113,11 +113,17 @@ def _load_service(config_path: Path):
 
     loader = MarkdownLoader(kb_root=kb_root)
 
-    from llama_index.core.node_parser import SentenceSplitter
-    parser = SentenceSplitter(
-        chunk_size=cfg.parser.chunk_size,
-        chunk_overlap=cfg.parser.overlap,
-    )
+    if cfg.parser.type == "markdown":
+        from llama_index.core.node_parser import MarkdownNodeParser
+        parser = MarkdownNodeParser(
+            header_path_separator=cfg.parser.header_path_separator,
+        )
+    else:
+        from llama_index.core.node_parser import SentenceSplitter
+        parser = SentenceSplitter(
+            chunk_size=cfg.parser.chunk_size,
+            chunk_overlap=cfg.parser.overlap,
+        )
 
     persist_dir = kb_root / ".index"
     persist_dir.mkdir(parents=True, exist_ok=True)
@@ -149,6 +155,10 @@ def _load_service(config_path: Path):
         parser=parser,
         vector_store=vector_adapter,
         bm25_builder=bm25_adapter,
+        min_chunk_size=cfg.parser.min_chunk_size,
+        chunk_size=cfg.parser.chunk_size,
+        overlap=cfg.parser.overlap,
+        header_path_sep=cfg.parser.header_path_separator,
     )
     return service, cfg, kb_root
 

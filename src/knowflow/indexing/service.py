@@ -248,12 +248,20 @@ class IndexingService:
         parser: SentenceSplitter,
         vector_store,
         bm25_builder,
+        min_chunk_size: int = 150,
+        chunk_size: int = 1024,
+        overlap: int = 80,
+        header_path_sep: str = " > ",
     ) -> None:
         self._registry = registry
         self._loader = loader
         self._parser = parser
         self._vector_store = vector_store
         self._bm25_builder = bm25_builder
+        self._min_chunk_size = min_chunk_size
+        self._chunk_size = chunk_size
+        self._overlap = overlap
+        self._header_path_sep = header_path_sep
 
     # -- public API -----------------------------------------------------------
 
@@ -318,10 +326,10 @@ class IndexingService:
         # Apply post-processing pipeline
         nodes = _postprocess_nodes(
             nodes,
-            min_chunk_size=150,
-            chunk_size=1024,
-            overlap=80,
-            header_path_sep=" > ",
+            min_chunk_size=self._min_chunk_size,
+            chunk_size=self._chunk_size,
+            overlap=self._overlap,
+            header_path_sep=self._header_path_sep,
         )
 
         return nodes
