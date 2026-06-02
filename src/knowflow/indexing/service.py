@@ -50,7 +50,6 @@ def _extract_heading(text: str) -> str:
 def _postprocess_nodes(
     nodes: list[BaseNode],
     *,
-    min_chunk_size: int,
     chunk_size: int,
     overlap: int,
     header_path_sep: str,
@@ -58,9 +57,8 @@ def _postprocess_nodes(
     """Post-process nodes from MarkdownNodeParser.
 
     1. Filter out shell nodes (heading only, no real content)
-    2. Merge adjacent undersized nodes
-    3. Split oversized nodes with SentenceSplitter
-    4. Inject heading breadcrumb into content
+    2. Split oversized nodes with SentenceSplitter
+    3. Inject heading breadcrumb into content
     """
     if not nodes:
         return []
@@ -76,51 +74,10 @@ def _postprocess_nodes(
     if not filtered:
         return []
 
-    # ---- Step 2: Merge adjacent undersized nodes ----
-    merged: list[BaseNode] = []
-    buffer_content = ""
-    buffer_metadata: dict = {}
-    buffer_header_path = ""
-
-    def flush_buffer():
-        nonlocal buffer_content, buffer_metadata, buffer_header_path
-        if buffer_content.strip():
-            new_node = TextNode(text=buffer_content.strip())
-            new_node.metadata.update(buffer_metadata)
-            if buffer_header_path:
-                new_node.metadata["header_path"] = buffer_header_path
-            merged.append(new_node)
-        buffer_content = ""
-        buffer_metadata = {}
-        buffer_header_path = ""
-
-    for node in filtered:
-        content = node.get_content()
-        header_path = node.metadata.get("header_path", "")
-
-        if buffer_content and len(buffer_content) + len(content) <= min_chunk_size:
-            # Merge into buffer
-            buffer_content += "\n\n" + content
-            if header_path and not buffer_header_path:
-                buffer_header_path = header_path
-        elif len(content) < min_chunk_size:
-            # Start or extend buffer
-            if buffer_content:
-                buffer_content += "\n\n" + content
-            else:
-                buffer_content = content
-                buffer_metadata = dict(node.metadata)
-                buffer_header_path = header_path
-        else:
-            flush_buffer()
-            merged.append(node)
-
-    flush_buffer()
-
-    # ---- Step 3: Split oversized nodes ----
+    # ---- Step 2: Split oversized nodes ----
     splitter = SentenceSplitter(chunk_size=chunk_size, chunk_overlap=overlap)
     result: list[BaseNode] = []
-    for node in merged:
+    for node in filtered:
         if len(node.get_content()) > chunk_size:
             doc = Document(text=node.get_content(), metadata=node.metadata)
             sub_nodes = splitter.get_nodes_from_documents([doc])
@@ -130,7 +87,7 @@ def _postprocess_nodes(
         else:
             result.append(node)
 
-    # ---- Step 4: Inject breadcrumb ----
+    # ---- Step 3: Inject breadcrumb ----
     for node in result:
         content = node.get_content()
         # Skip if breadcrumb already injected (idempotency guard)
@@ -248,7 +205,6 @@ class IndexingService:
         parser: SentenceSplitter,
         vector_store,
         bm25_builder,
-        min_chunk_size: int = 150,
         chunk_size: int = 1024,
         overlap: int = 80,
         header_path_sep: str = " > ",
@@ -258,7 +214,6 @@ class IndexingService:
         self._parser = parser
         self._vector_store = vector_store
         self._bm25_builder = bm25_builder
-        self._min_chunk_size = min_chunk_size
         self._chunk_size = chunk_size
         self._overlap = overlap
         self._header_path_sep = header_path_sep
@@ -326,7 +281,6 @@ class IndexingService:
         # Apply post-processing pipeline
         nodes = _postprocess_nodes(
             nodes,
-            min_chunk_size=self._min_chunk_size,
             chunk_size=self._chunk_size,
             overlap=self._overlap,
             header_path_sep=self._header_path_sep,

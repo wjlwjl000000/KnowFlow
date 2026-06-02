@@ -337,7 +337,7 @@ class TestFilterEmptyNodes:
     def test_removes_node_with_only_heading(self):
         node = make_node("## 1. 请假相关\n")
         result = _postprocess_nodes(
-            [node], min_chunk_size=150, chunk_size=1024, overlap=80,
+            [node], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
         assert len(result) == 0
@@ -349,47 +349,14 @@ class TestFilterEmptyNodes:
             "全体员工须在出差结束后五个工作日内完成报销申请。"
         )
         result = _postprocess_nodes(
-            [node], min_chunk_size=150, chunk_size=1024, overlap=80,
+            [node], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
         assert len(result) == 1
-
-
-class TestMergeSmallNodes:
-    """Step 2: merge adjacent nodes whose combined content < min_chunk_size."""
-
-    def test_merges_adjacent_small_nodes(self):
-        n1 = make_node(
-            "### Q1\n"
-            "请假需要提前几天提交申请，并经直属上级审批通过后方可休假，"
-            "紧急情况可事后补交说明。",
-            {"header_path": "/FAQ/请假/"},
-        )
-        n2 = make_node(
-            "### Q2\n"
-            "出差报销需附上所有发票原件及出差行程说明单，缺一不可，"
-            "电子发票需打印并注明用途。",
-            {"header_path": "/FAQ/请假/"},
-        )
-        result = _postprocess_nodes(
-            [n1, n2], min_chunk_size=200, chunk_size=1024, overlap=80,
-            header_path_sep=" > ",
-        )
-        # Each node is small (< 200), merge them into 1
-        assert len(result) == 1
-
-    def test_does_not_merge_large_nodes(self):
-        n1 = make_node("### Q1\n" + "x" * 300, {"header_path": "/FAQ/请假/"})
-        n2 = make_node("### Q2\n" + "x" * 300, {"header_path": "/FAQ/请假/"})
-        result = _postprocess_nodes(
-            [n1, n2], min_chunk_size=150, chunk_size=1024, overlap=80,
-            header_path_sep=" > ",
-        )
-        assert len(result) == 2  # both > min_chunk_size, no merge
 
 
 class TestSplitOversizedNodes:
-    """Step 3: split nodes whose content > chunk_size using SentenceSplitter."""
+    """Step 2: split nodes whose content > chunk_size using SentenceSplitter."""
 
     def test_splits_oversized_node(self):
         # SentenceSplitter.chunk_size is in tokens, not characters.
@@ -397,7 +364,7 @@ class TestSplitOversizedNodes:
         body = "".join(f"This is sentence {i}. " for i in range(300))
         big = make_node("### API\n" + body, {"header_path": "/API/"})
         result = _postprocess_nodes(
-            [big], min_chunk_size=150, chunk_size=1024, overlap=80,
+            [big], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
         assert len(result) >= 2  # ~1500 tokens must be split into at least 2 chunks
@@ -405,14 +372,14 @@ class TestSplitOversizedNodes:
     def test_keeps_normal_sized_node_intact(self):
         normal = make_node("## Section\n" + "x" * 500, {"header_path": "/Doc/"})
         result = _postprocess_nodes(
-            [normal], min_chunk_size=150, chunk_size=1024, overlap=80,
+            [normal], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
         assert len(result) == 1
 
 
 class TestInjectBreadcrumb:
-    """Step 4: inject heading breadcrumb as content prefix."""
+    """Step 3: inject heading breadcrumb as content prefix."""
 
     def test_injects_breadcrumb_from_header_path_and_content_heading(self):
         node = make_node(
@@ -423,7 +390,7 @@ class TestInjectBreadcrumb:
             {"header_path": "/星环科技差旅与报销制度 v2.0/"},
         )
         result = _postprocess_nodes(
-            [node], min_chunk_size=150, chunk_size=1024, overlap=80,
+            [node], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
         content = result[0].get_content()
@@ -440,7 +407,7 @@ class TestInjectBreadcrumb:
             {"header_path": "/"},
         )
         result = _postprocess_nodes(
-            [node], min_chunk_size=150, chunk_size=1024, overlap=80,
+            [node], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
         content = result[0].get_content()

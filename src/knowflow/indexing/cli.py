@@ -155,7 +155,6 @@ def _load_service(config_path: Path):
         parser=parser,
         vector_store=vector_adapter,
         bm25_builder=bm25_adapter,
-        min_chunk_size=cfg.parser.min_chunk_size,
         chunk_size=cfg.parser.chunk_size,
         overlap=cfg.parser.overlap,
         header_path_sep=cfg.parser.header_path_separator,
