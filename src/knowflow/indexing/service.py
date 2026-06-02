@@ -9,7 +9,7 @@ from pathlib import Path
 import bm25s
 from llama_index.core import SimpleDirectoryReader, StorageContext, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
-from llama_index.core.schema import BaseNode
+from llama_index.core.schema import BaseNode, Document, TextNode
 from llama_index.retrievers.bm25.base import node_to_metadata_dict
 from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
@@ -26,6 +26,128 @@ def _strip_frontmatter(text: str) -> str:
     is returned unchanged.
     """
     return re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL)
+
+
+def _content_without_heading(text: str) -> str:
+    """Return *text* with the first line (heading) removed.
+
+    If the first line is not a markdown heading, return *text* unchanged.
+    """
+    lines = text.split("\n", 1)
+    if lines and re.match(r"^#{1,6}\s", lines[0]):
+        return lines[1].lstrip("\n") if len(lines) > 1 else ""
+    return text
+
+
+def _extract_heading(text: str) -> str:
+    """Extract the first-line heading text from *text*, stripping ``#`` markers."""
+    first_line = text.split("\n", 1)[0].strip()
+    return re.sub(r"^#{1,6}\s+", "", first_line)
+
+
+def _postprocess_nodes(
+    nodes: list[BaseNode],
+    *,
+    min_chunk_size: int,
+    chunk_size: int,
+    overlap: int,
+    header_path_sep: str,
+) -> list[BaseNode]:
+    """Post-process nodes from MarkdownNodeParser.
+
+    1. Filter out shell nodes (heading only, no real content)
+    2. Merge adjacent undersized nodes
+    3. Split oversized nodes with SentenceSplitter
+    4. Inject heading breadcrumb into content
+    """
+    if not nodes:
+        return []
+
+    # ---- Step 1: Filter shell nodes ----
+    filtered: list[BaseNode] = []
+    for node in nodes:
+        content = node.get_content()
+        body = _content_without_heading(content)
+        if len(body.strip()) >= 30:
+            filtered.append(node)
+
+    if not filtered:
+        return []
+
+    # ---- Step 2: Merge adjacent undersized nodes ----
+    merged: list[BaseNode] = []
+    buffer_content = ""
+    buffer_metadata: dict = {}
+    buffer_header_path = ""
+
+    def flush_buffer():
+        nonlocal buffer_content, buffer_metadata, buffer_header_path
+        if buffer_content.strip():
+            new_node = TextNode(text=buffer_content.strip())
+            new_node.metadata.update(buffer_metadata)
+            if buffer_header_path:
+                new_node.metadata["header_path"] = buffer_header_path
+            merged.append(new_node)
+        buffer_content = ""
+        buffer_metadata = {}
+        buffer_header_path = ""
+
+    for node in filtered:
+        content = node.get_content()
+        header_path = node.metadata.get("header_path", "")
+
+        if buffer_content and len(buffer_content) + len(content) <= min_chunk_size:
+            # Merge into buffer
+            buffer_content += "\n\n" + content
+            if header_path and not buffer_header_path:
+                buffer_header_path = header_path
+        elif len(content) < min_chunk_size:
+            # Start or extend buffer
+            if buffer_content:
+                buffer_content += "\n\n" + content
+            else:
+                buffer_content = content
+                buffer_metadata = dict(node.metadata)
+                buffer_header_path = header_path
+        else:
+            flush_buffer()
+            merged.append(node)
+
+    flush_buffer()
+
+    # ---- Step 3: Split oversized nodes ----
+    splitter = SentenceSplitter(chunk_size=chunk_size, chunk_overlap=overlap)
+    result: list[BaseNode] = []
+    for node in merged:
+        if len(node.get_content()) > chunk_size:
+            doc = Document(text=node.get_content(), metadata=node.metadata)
+            sub_nodes = splitter.get_nodes_from_documents([doc])
+            for sn in sub_nodes:
+                sn.metadata.update(node.metadata)
+            result.extend(sub_nodes)
+        else:
+            result.append(node)
+
+    # ---- Step 4: Inject breadcrumb ----
+    for node in result:
+        content = node.get_content()
+        heading = _extract_heading(content)
+        header_path = node.metadata.get("header_path", "")
+
+        # Build breadcrumb from header_path + current heading
+        path_parts: list[str] = []
+        if header_path and header_path != "/":
+            # header_path looks like "/Parent1/Parent2/"
+            path_parts = [p for p in header_path.strip("/").split("/") if p]
+        if heading and (not path_parts or heading != path_parts[-1]):
+            path_parts.append(heading)
+
+        if path_parts:
+            breadcrumb = "[" + header_path_sep.join(path_parts) + "]"
+            # Inject breadcrumb at the very beginning of content
+            node.set_content(breadcrumb + "\n" + content)
+
+    return result
 
 
 class MarkdownLoader:
