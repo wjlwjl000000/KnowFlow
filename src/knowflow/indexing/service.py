@@ -42,7 +42,9 @@ def _content_without_heading(text: str) -> str:
 def _extract_heading(text: str) -> str:
     """Extract the first-line heading text from *text*, stripping ``#`` markers."""
     first_line = text.split("\n", 1)[0].strip()
-    return re.sub(r"^#{1,6}\s+", "", first_line)
+    if re.match(r"^#{1,6}\s", first_line):
+        return re.sub(r"^#{1,6}\s+", "", first_line)
+    return ""
 
 
 def _postprocess_nodes(
@@ -131,6 +133,9 @@ def _postprocess_nodes(
     # ---- Step 4: Inject breadcrumb ----
     for node in result:
         content = node.get_content()
+        # Skip if breadcrumb already injected (idempotency guard)
+        if content.startswith("["):
+            continue
         heading = _extract_heading(content)
         header_path = node.metadata.get("header_path", "")
 
