@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import bm25s
@@ -16,6 +17,15 @@ from chromadb.errors import NotFoundError as ChromaNotFoundError
 
 from knowflow.contracts.retrieval import NodeMetadata
 from knowflow.knowledge_base.registry import DocumentRegistry
+
+
+def _strip_frontmatter(text: str) -> str:
+    """Remove the leading YAML frontmatter block (``---...---``) from *text*.
+
+    Only strips the first ``---`` delimited block.  Text without frontmatter
+    is returned unchanged.
+    """
+    return re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL)
 
 
 class MarkdownLoader:

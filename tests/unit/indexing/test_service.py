@@ -6,9 +6,36 @@ from pathlib import Path
 
 import pytest
 
-from knowflow.indexing.service import IndexingService
+from knowflow.indexing.service import IndexingService, _strip_frontmatter
 from knowflow.knowledge_base.models import RegisteredDocument
 from knowflow.knowledge_base.registry import DocumentRegistry
+
+
+# ---------------------------------------------------------------------------
+# Frontmatter stripping
+# ---------------------------------------------------------------------------
+
+
+def test_strip_frontmatter_removes_yaml_block():
+    text = "---\ntitle: Test\nversion: v1\n---\n\n# Heading\n\nContent here."
+    result = _strip_frontmatter(text)
+    assert "title: Test" not in result
+    assert "# Heading" in result
+    assert "Content here" in result
+
+
+def test_strip_frontmatter_handles_no_frontmatter():
+    text = "# Just a heading\n\nSome content."
+    result = _strip_frontmatter(text)
+    assert result == text
+
+
+def test_strip_frontmatter_only_strips_first_block():
+    text = "---\nkey: value\n---\n\n# Section\n\n---\nnot frontmatter\n---"
+    result = _strip_frontmatter(text)
+    assert "key: value" not in result
+    assert "not frontmatter" in result
+    assert "# Section" in result
 
 
 # ---------------------------------------------------------------------------
