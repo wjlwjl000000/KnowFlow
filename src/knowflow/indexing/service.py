@@ -96,27 +96,25 @@ def _postprocess_nodes(
         else:
             result.append(node)
 
-    # ---- Step 3: Inject breadcrumb ----
+    # ---- Step 3: Compute breadcrumb → store in metadata ----
     for node in result:
         content = node.get_content()
-        # Skip if breadcrumb already injected (idempotency guard)
-        if content.startswith("["):
-            continue
         heading = _extract_heading(content)
-        header_path = node.metadata.get("header_path", "")
+        raw_header_path = node.metadata.get("header_path", "")
 
-        # Build breadcrumb from header_path + current heading
+        # Build human-readable breadcrumb from header_path + heading
         path_parts: list[str] = []
-        if header_path and header_path != "/":
-            # header_path looks like "/Parent1/Parent2/"
-            path_parts = [p for p in header_path.strip("/").split("/") if p]
+        if raw_header_path and raw_header_path != "/":
+            path_parts = [p for p in raw_header_path.strip("/").split("/") if p]
         if heading and (not path_parts or heading != path_parts[-1]):
             path_parts.append(heading)
 
-        if path_parts:
-            breadcrumb = "[" + header_path_sep.join(path_parts) + "]"
-            # Inject breadcrumb at the very beginning of content
-            node.set_content(breadcrumb + "\n" + content)
+        # Overwrite raw MarkdownNodeParser path with the display-ready
+        # breadcrumb (e.g. "文档标题 > H2 > H3").  This value ends up in
+        # NodeMetadata.header_path and is consumed by build_contexts_xml.
+        node.metadata["header_path"] = (
+            header_path_sep.join(path_parts) if path_parts else ""
+        )
 
     return result
 
@@ -176,8 +174,21 @@ class BM25Adapter:
         self._persist_dir = Path(persist_dir)
 
     def rebuild_and_persist(self, nodes: list[BaseNode]) -> None:
-        corpus = [node.get_content() for node in nodes]
-        tokens = bm25s.tokenization.tokenize(corpus)
+        import jieba
+
+        raw_corpus = [node.get_content() for node in nodes]
+        # Pre-segment Chinese text with jieba before bm25s tokenization.
+        # bm25s default token_pattern r"(?u)\b\w\w+\b" does not work for
+        # Chinese (no \b word boundaries).  jieba splits Chinese into
+        # words; joining with spaces lets r"\S+" (any non-whitespace)
+        # capture every word as a token, including single-character words.
+        corpus = [" ".join(jieba.cut(text)) for text in raw_corpus]
+        tokens = bm25s.tokenization.tokenize(
+            corpus,
+            token_pattern=r"\S+",
+            stopwords=None,
+            show_progress=False,
+        )
         bm25 = bm25s.BM25()
         bm25.index(tokens)
 

@@ -25,8 +25,9 @@ def build_contexts_xml(contexts: list[CandidateNode]) -> str:
     for i, ctx in enumerate(contexts):
         doc_id = ctx.metadata.doc_id
         title = ctx.metadata.title
+        section = ctx.metadata.header_path
         parts.append(
-            f'<context index="{i}" doc_id="{doc_id}" title="{title}">'
+            f'<context index="{i}" doc_id="{doc_id}" title="{title}" section="{section}">'
         )
         parts.append(ctx.content)
         parts.append("</context>")

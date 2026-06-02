@@ -10,9 +10,27 @@ import json
 from pathlib import Path
 
 import bm25s
+import jieba
+from llama_index.core import QueryBundle
 from llama_index.core.vector_stores.types import MetadataFilters
 from llama_index.core.vector_stores.utils import build_metadata_filter_fn
 from llama_index.retrievers.bm25 import BM25Retriever
+
+
+class ChineseBM25Retriever(BM25Retriever):
+    """BM25Retriever with jieba Chinese word segmentation for queries.
+
+    The default bm25s token_pattern ``r"(?u)\\b\\w\\w+\\b"`` does not
+    work for Chinese text because Chinese characters have no ``\\b``
+    word boundaries.  This retriever pre-segments the query string with
+    jieba before passing it to the underlying BM25 retriever so that
+    tokenization matches the index-side segmentation.
+    """
+
+    def _retrieve(self, query_bundle):
+        segmented = " ".join(jieba.cut(query_bundle.query_str))
+        new_bundle = QueryBundle(query_str=segmented)
+        return super()._retrieve(new_bundle)
 
 
 class BM25Loader:
@@ -49,9 +67,10 @@ class BM25Loader:
             with open(metadata_path, encoding="utf-8") as f:
                 corpus = json.load(f)
 
-        retriever = BM25Retriever(
+        retriever = ChineseBM25Retriever(
             existing_bm25=loaded_bm25,
             similarity_top_k=self.top_k,
+            token_pattern=r"\S+",
         )
 
         # Bypass the built-in filter logic (which ran with corpus=None) and

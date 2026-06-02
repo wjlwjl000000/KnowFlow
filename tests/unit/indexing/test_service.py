@@ -312,6 +312,7 @@ class TestNodeMetadataOnBuild:
             "version",
             "updated_at",
             "source_doc_id",  # parallel key for Chroma where-filtering
+            "header_path",    # breadcrumb from MarkdownNodeParser, computed in post-processing
         }
         nodes = indexing_service._vector_store._nodes
         for node in nodes:
@@ -378,10 +379,15 @@ class TestSplitOversizedNodes:
         assert len(result) == 1
 
 
-class TestInjectBreadcrumb:
-    """Step 3: inject heading breadcrumb as content prefix."""
+class TestComputeBreadcrumbMetadata:
+    """Step 3: compute breadcrumb from header_path + heading → store in metadata.
 
-    def test_injects_breadcrumb_from_header_path_and_content_heading(self):
+    The breadcrumb is stored in ``node.metadata["header_path"]`` and
+    is consumed by ``build_contexts_xml``.  It is NOT injected into
+    content (content remains clean for embedding).
+    """
+
+    def test_stores_breadcrumb_in_metadata(self):
         node = make_node(
             "## 3. 住宿、餐补与交通标准\n\n"
             "| 城市 | 标准 |\n|------|------|\n"
@@ -393,25 +399,34 @@ class TestInjectBreadcrumb:
             [node], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
-        content = result[0].get_content()
-        assert (
-            "[星环科技差旅与报销制度 v2.0 > 3. 住宿、餐补与交通标准]"
-            in content
+        # Breadcrumb in metadata
+        assert result[0].metadata["header_path"] == (
+            "星环科技差旅与报销制度 v2.0 > 3. 住宿、餐补与交通标准"
         )
+        # Content is NOT polluted with breadcrumb
+        content = result[0].get_content()
+        assert not content.startswith("[")
 
-    def test_handles_root_level_header_path(self):
+    def test_root_level_header_path_uses_heading_only(self):
         node = make_node(
             "# 星环科技员工手册\n\n"
-            "公司概况：星环科技成立于2018年，专注于企业级数据智能平台研发。"
-            "公司总部位于北京，在上海、深圳、成都设有分支机构。",
+            "公司概况：星环科技成立于2018年，专注于企业级数据智能平台研发。",
             {"header_path": "/"},
         )
         result = _postprocess_nodes(
             [node], chunk_size=1024, overlap=80,
             header_path_sep=" > ",
         )
-        content = result[0].get_content()
-        assert "[星环科技员工手册]" in content
+        assert result[0].metadata["header_path"] == "星环科技员工手册"
+        assert not result[0].get_content().startswith("[")
+
+    def test_no_header_path_no_heading_results_in_empty_breadcrumb(self):
+        node = make_node("Plain text without any heading.\nMore content here.")
+        result = _postprocess_nodes(
+            [node], chunk_size=1024, overlap=80,
+            header_path_sep=" > ",
+        )
+        assert result[0].metadata["header_path"] == ""
 
 
 # ---------------------------------------------------------------------------

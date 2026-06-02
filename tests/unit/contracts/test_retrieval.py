@@ -98,7 +98,7 @@ class TestNodeMetadata:
                 updated_at=date.today(),
             )
 
-    def test_model_dump_contains_all_seven_fields(self) -> None:
+    def test_model_dump_contains_all_fields(self) -> None:
         metadata = NodeMetadata(
             doc_id="0f4a9b21",
             title="Test",
@@ -117,6 +117,7 @@ class TestNodeMetadata:
             "doc_type",
             "version",
             "updated_at",
+            "header_path",
         }
 
     def test_serializes_date_as_string_in_json_mode(self) -> None:

@@ -12,6 +12,7 @@ dependencies = [
     "bm25s",
     "chromadb",
     "fastapi",
+    "jieba",
     "langchain-openai",
     "llama-index-core",
     "llama-index-embeddings-openai",

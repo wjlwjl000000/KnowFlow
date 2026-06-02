@@ -96,6 +96,31 @@ class TestBuildContextsXml:
         xml = build_contexts_xml([])
         assert xml == "<contexts>\n</contexts>"
 
+    def test_includes_section_attribute_from_header_path(self) -> None:
+        meta = _make_metadata(doc_id="0f4a9b21", title="员工手册")
+        # Simulate breadcrumb that was stored in metadata by post-processing
+        ctx = CandidateNode(
+            content="入职流程内容...",
+            metadata=NodeMetadata(
+                doc_id="0f4a9b21",
+                title="员工手册",
+                source_path="documents/handbook.md",
+                status="active",
+                doc_type="policy",
+                version="v1.0",
+                updated_at=date.today(),
+                header_path="员工手册 > 1. 入职与试用 > 试用期规定",
+            ),
+            score=0.9,
+        )
+        xml = build_contexts_xml([ctx])
+        assert 'section="员工手册 > 1. 入职与试用 > 试用期规定"' in xml
+
+    def test_section_attribute_empty_when_no_header_path(self) -> None:
+        ctx = _make_context(content="内容", doc_id="aaaaaaaa", title="文档")
+        xml = build_contexts_xml([ctx])
+        assert 'section=""' in xml
+
 
 # ---------------------------------------------------------------------------
 # build_messages

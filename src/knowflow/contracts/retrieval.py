@@ -30,6 +30,7 @@ class NodeMetadata(BaseModel):
     doc_type: Literal["policy", "process", "faq", "api_reference", "other"]
     version: str = Field(min_length=1)
     updated_at: date
+    header_path: str = Field(default="")
 
 
 class CandidateNode(BaseModel):

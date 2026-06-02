@@ -10,8 +10,8 @@ parser:
   min_chunk_size: 150
   header_path_separator: " > "
 embedding:
-  provider: zhipuai
-  model: embedding-3
+  provider: embeddings
+  model: BAAI/bge-large-zh-v1.5
 retriever:
   strategy: hybrid_rrf
   top_k: 16
