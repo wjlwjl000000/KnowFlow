@@ -25,7 +25,7 @@ def _strip_frontmatter(text: str) -> str:
     Only strips the first ``---`` delimited block.  Text without frontmatter
     is returned unchanged.
     """
-    return re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL)
+    return re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", text, count=1, flags=re.DOTALL)
 
 
 def _content_without_heading(text: str) -> str:
@@ -291,6 +291,11 @@ class IndexingService:
     def _build_document_nodes(self, source_path: str) -> list[BaseNode]:
         doc = self._registry.get(source_path)
         documents = self._loader.load(source_path)
+
+        # Strip YAML frontmatter before parsing
+        for document in documents:
+            document.set_content(_strip_frontmatter(document.text))
+
         nodes = self._parser.get_nodes_from_documents(documents)
 
         node_metadata = NodeMetadata(
@@ -309,5 +314,14 @@ class IndexingService:
 
         for node in nodes:
             node.metadata.update(metadata_dict)
+
+        # Apply post-processing pipeline
+        nodes = _postprocess_nodes(
+            nodes,
+            min_chunk_size=150,
+            chunk_size=1024,
+            overlap=80,
+            header_path_sep=" > ",
+        )
 
         return nodes

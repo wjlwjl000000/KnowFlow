@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -52,6 +53,12 @@ def test_strip_frontmatter_only_strips_first_block():
 class FakeDocument:
     text: str
     metadata: dict = field(default_factory=dict)
+
+    def get_content(self) -> str:
+        return self.text
+
+    def set_content(self, value: str) -> None:
+        self.text = value
 
 
 @dataclass
@@ -438,3 +445,67 @@ class TestInjectBreadcrumb:
         )
         content = result[0].get_content()
         assert "[星环科技员工手册]" in content
+
+
+# ---------------------------------------------------------------------------
+# Integration: _build_document_nodes with frontmatter stripping + post-processing
+# ---------------------------------------------------------------------------
+
+
+class TestBuildDocumentNodesIntegration:
+    """Verify _build_document_nodes integrates frontmatter stripping and post-processing."""
+
+    def test_build_document_nodes_strips_frontmatter(self, tmp_path):
+        from knowflow.indexing.service import MarkdownLoader
+
+        # Setup a minimal registry with one document
+        kb_root = tmp_path / "kb"
+        kb_root.mkdir()
+        docs_dir = kb_root / "documents"
+        docs_dir.mkdir()
+        doc_path = docs_dir / "test.md"
+        doc_path.write_text(
+            "---\ntitle: Test\nversion: v1\n---\n\n# Title\n\n## Section 1\n\n"
+            "Policy content that describes rules and regulations for this section. "
+            "All employees must follow these guidelines when submitting requests.\n\n"
+            "## Section 2\n\n"
+            "Additional policy content covering edge cases and exceptions to the rules. "
+            "Refer to the main handbook for further details on compliance.",
+            encoding="utf-8",
+        )
+
+        registry_path = kb_root / "registry.json"
+        registry_path.write_text(
+            '{"documents/test.md": {"doc_id": "aaaaaaaa", "title": "Test Doc", "status": "active", "doc_type": "policy", "version": "v1", "updated_at": "2026-01-01"}}',
+            encoding="utf-8",
+        )
+
+        registry = DocumentRegistry.load(registry_path)
+        loader = MarkdownLoader(kb_root=kb_root)
+
+        from llama_index.core.node_parser import MarkdownNodeParser
+        parser = MarkdownNodeParser()
+
+        vector_store = MagicMock()
+        bm25_builder = MagicMock()
+
+        service = IndexingService(
+            registry=registry,
+            loader=loader,
+            parser=parser,
+            vector_store=vector_store,
+            bm25_builder=bm25_builder,
+        )
+
+        nodes = service._build_document_nodes("documents/test.md")
+
+        # Verify no frontmatter remains in any node content
+        for node in nodes:
+            assert "title: Test" not in node.get_content()
+
+        # Should produce at least 2 nodes (Section 1 and Section 2)
+        assert len(nodes) >= 2
+
+        # Each node should carry document metadata
+        for node in nodes:
+            assert node.metadata.get("doc_id") == "aaaaaaaa"
