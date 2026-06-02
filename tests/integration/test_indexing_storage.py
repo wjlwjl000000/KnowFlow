@@ -177,8 +177,8 @@ class TestIndexingStorageIntegration:
         # Create two markdown files
         docs_dir = tmp_kb_dir / "documents"
         docs_dir.mkdir(parents=True)
-        (docs_dir / "doc_a.md").write_text("# Doc A\n\nContent of document A.", encoding="utf-8")
-        (docs_dir / "doc_b.md").write_text("# Doc B\n\nContent of document B.", encoding="utf-8")
+        (docs_dir / "doc_a.md").write_text("# Doc A\n\nContent of document A. This is a test document with enough text to pass the minimum content threshold.", encoding="utf-8")
+        (docs_dir / "doc_b.md").write_text("# Doc B\n\nContent of document B. This is a test document with enough text to pass the minimum content threshold.", encoding="utf-8")
 
         # Create registry
         doc_a = _make_document(
@@ -227,7 +227,7 @@ class TestIndexingStorageIntegration:
         docs_dir = tmp_kb_dir / "documents"
         docs_dir.mkdir(parents=True)
         (docs_dir / "inactive_doc.md").write_text(
-            "# Inactive\n\nThis document is inactive.", encoding="utf-8"
+            "# Inactive\n\nThis document is inactive. It has enough body text to pass the minimum content threshold for indexing.", encoding="utf-8"
         )
 
         doc = _make_document(
@@ -265,8 +265,8 @@ class TestIndexingStorageIntegration:
     ) -> None:
         docs_dir = tmp_kb_dir / "documents"
         docs_dir.mkdir(parents=True)
-        (docs_dir / "existing.md").write_text("# Existing\n\nOld content.", encoding="utf-8")
-        (docs_dir / "new.md").write_text("# New\n\nNew content.", encoding="utf-8")
+        (docs_dir / "existing.md").write_text("# Existing\n\nExisting document with enough body text to pass the minimum content threshold.", encoding="utf-8")
+        (docs_dir / "new.md").write_text("# New\n\nNew document with enough body text to pass the minimum content threshold.", encoding="utf-8")
 
         existing_doc = _make_document(
             source_path="documents/existing.md",
@@ -310,7 +310,7 @@ class TestIndexingStorageIntegration:
         docs_dir = tmp_kb_dir / "documents"
         docs_dir.mkdir(parents=True)
         doc_path = docs_dir / "updatable.md"
-        doc_path.write_text("# Original\n\nOriginal content.", encoding="utf-8")
+        doc_path.write_text("# Original\n\nOriginal document with enough body text to pass the minimum content threshold.", encoding="utf-8")
 
         doc = _make_document(
             source_path="documents/updatable.md",
@@ -335,7 +335,7 @@ class TestIndexingStorageIntegration:
         service.init()
 
         # Modify the file content
-        doc_path.write_text("# Updated\n\nUpdated content.", encoding="utf-8")
+        doc_path.write_text("# Updated\n\nUpdated document with enough body text to pass the minimum content threshold.", encoding="utf-8")
 
         # Update the index
         service.update("documents/updatable.md")
