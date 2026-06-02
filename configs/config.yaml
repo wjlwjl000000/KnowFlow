@@ -4,9 +4,11 @@ knowledge_base:
   documents_dir: documents
   dataset: ragas_dataset.csv
 parser:
-  type: sentence_splitter
-  chunk_size: 512
+  type: markdown
+  chunk_size: 1024
   overlap: 80
+  min_chunk_size: 150
+  header_path_separator: " > "
 embedding:
   provider: zhipuai
   model: embedding-3

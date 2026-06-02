@@ -20,9 +20,11 @@ class KnowledgeBaseConfig(ConfigModel):
 
 
 class ParserConfig(ConfigModel):
-    type: Literal["sentence_splitter"]
+    type: Literal["sentence_splitter", "markdown"]
     chunk_size: int = Field(gt=0)
     overlap: int = Field(ge=0)
+    min_chunk_size: int = Field(gt=0, default=150)
+    header_path_separator: str = Field(default=" > ")
 
 
 class EmbeddingConfig(ConfigModel):
