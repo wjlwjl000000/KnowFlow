@@ -7,12 +7,20 @@ Usage::
 
 from __future__ import annotations
 
+import asyncio
 import ast
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any, TextIO
+
+# Workaround for Windows ProactorEventLoop cleanup bug during interpreter
+# shutdown (https://bugs.python.org/issue39220).  The selector-based loop
+# is the default on Unix and avoids "OSError: [WinError 6] 句柄无效".
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 import pandas as pd
 from dotenv import load_dotenv
