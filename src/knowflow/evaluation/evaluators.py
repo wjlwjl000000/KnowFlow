@@ -109,10 +109,39 @@ def context_recall_evaluator(
     metric_factory: MetricFactory,
     **kwargs: Any,
 ) -> float:
-    """Score recall of retrieved contexts against the reference answer."""
+    """Score recall of retrieved contexts against the reference **answer**.
+
+    Uses LLM-based ContextRecall: breaks the reference answer into claims
+    and checks whether each claim can be attributed to the retrieved
+    contexts.  Evaluates "can the retrieved chunks support the expected
+    answer?" — NOT "were the expected chunks retrieved?".
+    """
     return _score(
         metric_factory,
         user_input=input["user_input"],
         reference=expected["reference"],
         retrieved_contexts=_context_contents(output),
+    )
+
+
+def non_llm_context_recall_evaluator(
+    input: dict[str, Any],
+    output: dict[str, Any],
+    expected: dict[str, Any],
+    *,
+    metric_factory: MetricFactory,
+    **kwargs: Any,
+) -> float:
+    """Score what fraction of golden reference contexts were actually retrieved.
+
+    Uses NonLLMContextRecall: for each reference_context (golden chunk),
+    checks whether at least one retrieved context exceeds the string
+    similarity threshold (default 0.5).  No LLM required.
+
+    Evaluates "did we retrieve the expected chunks?" — traditional IR recall.
+    """
+    return _score(
+        metric_factory,
+        retrieved_contexts=_context_contents(output),
+        reference_contexts=expected["reference_contexts"],
     )

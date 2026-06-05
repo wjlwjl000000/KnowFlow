@@ -27,8 +27,9 @@ from knowflow.config import load_runtime_config, resolve_embedding_env
 from knowflow.evaluation.evaluators import (
     answer_relevancy_evaluator,
     context_precision_evaluator,
-    context_recall_evaluator,
+    context_recall_evaluator,           # LLM-based, retained but not active
     faithfulness_evaluator,
+    non_llm_context_recall_evaluator,   # Non-LLM, active in evaluators list
 )
 from knowflow.evaluation.experiment import rag_task
 from knowflow.runtime.service import RuntimeRAGService
@@ -41,7 +42,7 @@ import chromadb
 
 
 RAGAS_EVALUATOR_MAX_TOKENS = 8192
-EXPERIMENT_DATASET_LIMIT = 10
+EXPERIMENT_DATASET_LIMIT = 2
 
 
 def _parse_reference_contexts(value: str) -> list[str]:
@@ -155,7 +156,7 @@ def _make_task(runtime: RuntimeRAGService):
 
 def main() -> None:
     print("Loading dataset...")
-    csv_path = Path("knowledge_base/ragas_dataset.csv")
+    csv_path = Path("knowledge_base/ragas_golden_datasets.csv")
     examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
     print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
@@ -185,6 +186,7 @@ def main() -> None:
     from ragas.metrics.collections.answer_relevancy import AnswerRelevancy
     from ragas.metrics.collections.context_precision import ContextPrecisionWithReference
     from ragas.metrics.collections.context_recall import ContextRecall
+    from ragas.metrics import NonLLMContextRecall  # ragas 0.4.3: collections path not yet available
 
     # Phoenix runs evaluations concurrently in a thread pool.  Ragas .score()
     # internally calls asyncio.run(ascore()) which triggers agenerate() on the
@@ -237,11 +239,22 @@ def main() -> None:
         )
 
     def _eval_context_recall(input, output, expected, **kwargs):
+        """LLM-based: checks whether retrieved contexts can support the reference answer."""
         return context_recall_evaluator(
             input,
             output,
             expected,
             metric_factory=lambda: ContextRecall(llm=_fresh_llm()),
+            **kwargs,
+        )
+
+    def _eval_non_llm_context_recall(input, output, expected, **kwargs):
+        """Non-LLM: checks what fraction of golden reference contexts were actually retrieved."""
+        return non_llm_context_recall_evaluator(
+            input,
+            output,
+            expected,
+            metric_factory=lambda: NonLLMContextRecall(),
             **kwargs,
         )
 
@@ -252,7 +265,7 @@ def main() -> None:
             _eval_faithfulness,
             _eval_answer_relevancy,
             _eval_context_precision,
-            _eval_context_recall,
+            _eval_non_llm_context_recall,
         ],
         experiment_name="knowflow-v1-evaluation",
         experiment_description="Ragas evaluation of KnowFlow v1 RAG pipeline",

@@ -24,6 +24,7 @@ dependencies = [
     "pandas",
     "pydantic>=2",
     "python-dotenv",
+    "rapidfuzz",
     "PyYAML",
     "ragas",
     "uvicorn[standard]",
