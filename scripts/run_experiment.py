@@ -28,7 +28,6 @@ load_dotenv()
 
 from openai import AsyncOpenAI
 from phoenix.client import Client
-from ragas.embeddings.base import embedding_factory
 from ragas.llms import llm_factory
 
 from knowflow.config import load_runtime_config, resolve_embedding_env
@@ -50,7 +49,7 @@ import chromadb
 
 
 RAGAS_EVALUATOR_MAX_TOKENS = 8192
-EXPERIMENT_DATASET_LIMIT = 2
+EXPERIMENT_DATASET_LIMIT = 48
 
 
 def _parse_reference_contexts(value: str) -> list[str]:
@@ -122,18 +121,26 @@ def _build_rag_service():
     kb_root = Path(cfg.knowledge_base.root)
     persist_dir = kb_root / ".index"
 
-    api_key, base_url = resolve_embedding_env(cfg.embedding)
-    embed_kwargs: dict[str, str] = {}
-    if api_key:
-        embed_kwargs["api_key"] = api_key
-    if base_url:
-        embed_kwargs["api_base"] = base_url
-    if cfg.embedding.provider != "openai":
-        embed_kwargs["model_name"] = cfg.embedding.model
-        model = "text-embedding-3-small"
+    if cfg.embedding.provider == "local":
+        from knowflow.indexing.local_embedding import LocalONNXEmbedding
+
+        embed_model = LocalONNXEmbedding(
+            cfg.embedding.model,
+            embed_batch_size=cfg.embedding.batch_size or 32,
+        )
     else:
-        model = cfg.embedding.model
-    embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
+        api_key, base_url = resolve_embedding_env(cfg.embedding)
+        embed_kwargs: dict[str, str] = {}
+        if api_key:
+            embed_kwargs["api_key"] = api_key
+        if base_url:
+            embed_kwargs["api_base"] = base_url
+        if cfg.embedding.provider != "openai":
+            embed_kwargs["model_name"] = cfg.embedding.model
+            model = "text-embedding-3-small"
+        else:
+            model = cfg.embedding.model
+        embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
 
     Settings.llm = None
 
@@ -164,7 +171,7 @@ def _make_task(runtime: RuntimeRAGService):
 
 def main() -> None:
     print("Loading dataset...")
-    csv_path = Path("knowledge_base/ragas_golden_datasets.csv")
+    csv_path = Path("knowledge_base/evaluation_dataset.csv")
     examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
     print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
@@ -209,11 +216,13 @@ def main() -> None:
         )
 
     def _fresh_embeddings():
-        return embedding_factory(
-            provider="openai", model="embedding-3",
-            client=AsyncOpenAI(
-                api_key=os.environ["ZHIPUAI_EMBEDDINGS_API_KEY"],
-                base_url=os.environ["ZHIPUAI_EMBEDDINGS_BASE_URL"],
+        from ragas.embeddings.base import LlamaIndexEmbeddingsWrapper
+        from knowflow.indexing.local_embedding import LocalONNXEmbedding
+
+        return LlamaIndexEmbeddingsWrapper(
+            LocalONNXEmbedding(
+                cfg.embedding.model,
+                embed_batch_size=cfg.embedding.batch_size or 32,
             ),
         )
 

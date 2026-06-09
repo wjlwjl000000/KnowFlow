@@ -30,6 +30,7 @@ class ParserConfig(ConfigModel):
 class EmbeddingConfig(ConfigModel):
     provider: str
     model: str
+    batch_size: int | None = None
 
 
 class HybridConfig(ConfigModel):

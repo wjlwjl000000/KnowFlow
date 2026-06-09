@@ -49,13 +49,13 @@ cp .env.example .env
 运行 experiment 时至少需要以下变量名存在且有真实值：
 
 ```text
-CHATGPT_API_KEY
+CHATGPT_API_KEY         # RAG 生成 LLM（GPT-5-mini）
 CHATGPT_BASE_URL
-DEEPSEEK_API_KEY
+DEEPSEEK_API_KEY        # Ragas 评分 LLM（DeepSeek V4 Flash）
 DEEPSEEK_BASE_URL
-ZHIPUAI_EMBEDDINGS_API_KEY
-ZHIPUAI_EMBEDDINGS_BASE_URL
 ```
+
+Embedding 默认使用本地 ONNX 模型，无需远程 API key。如需切回远程 embedding，参考下方 Embedding 配置章节。
 
 ### 启动 Phoenix
 ```bash
@@ -69,7 +69,11 @@ knowflow-kb init
 
 ### 启动 FastAPI
 ```bash
-python -m uvicorn knowflow.main:app --reload
+# 开发模式（仅监控 src 目录，避免 ONNX 模型文件拖慢 reload）
+python -m uvicorn knowflow.main:app --reload --reload-dir src
+
+# 或正式启动
+python -m uvicorn knowflow.main:app --host 0.0.0.0 --port 8000
 ```
 
 ### 启动 Vue 前端
@@ -165,6 +169,83 @@ updated_at
 写入 node metadata 时，`source_path` 由 registry key 生成。
 
 默认检索只使用 `status = active` 的文档，但 inactive 文档仍由注册表管理，用于历史版本查询和维护。
+
+### knowflow-kb CLI
+
+知识库管理命令行工具，入口为 `knowflow-kb`，所有命令均可通过 `--config` 指定配置文件（默认 `configs/config.yaml`）。
+
+```bash
+# 根据注册表构建或重建全部索引（向量 + BM25）
+knowflow-kb init
+
+# 注册并索引一个新文档
+knowflow-kb add <markdown_path> \
+  --title "文档标题" \
+  --doc-type <policy|process|faq|api_reference|other> \
+  --version "1.0" \
+  [--status active|inactive]
+
+# 重新索引已有文档
+knowflow-kb update <source_path>
+
+# 完全重建索引（等价于 init）
+knowflow-kb rebuild
+
+# 列出所有已注册文档
+knowflow-kb list
+
+# 查看单个文档详情
+knowflow-kb show <source_path>
+```
+
+示例：
+
+```bash
+# 注册并索引员工手册
+knowflow-kb add knowledge_base/documents/01_employee_handbook.md \
+  --title "星环科技员工手册" \
+  --doc-type policy \
+  --version "v1.0"
+
+# 列出所有已注册文档
+knowflow-kb list
+
+# 查看某个文档详情
+knowflow-kb show knowledge_base/documents/01_employee_handbook.md
+```
+
+## Embedding 配置
+
+`configs/config.yaml` 的 `embedding` 节点支持两种模式。
+
+### 本地模型（默认）
+
+```yaml
+embedding:
+  provider: local
+  model: E:/E/projects/models/bge-large-zh-v1.5
+  batch_size: 32
+```
+
+使用 `onnxruntime` + `transformers` 加载本地 ONNX 模型，无需 API key，无需网络。`batch_size` 控制每次推理的文本数量，默认 32。
+
+本地 embedding 适配器位于 `src/knowflow/indexing/local_embedding.py`，继承 `llama_index.core.base.embeddings.base.BaseEmbedding`，与项目其他模块完全兼容。
+
+### 远程 API
+
+```yaml
+embedding:
+  provider: zhipuai              # 或 openai / embeddings（自定义）
+  model: embedding-2              # 或 BAAI/bge-large-zh-v1.5
+```
+
+远程模式通过 `llama_index.embeddings.openai.OpenAIEmbedding` 调用兼容 OpenAI 接口的 embedding API。API key 和 base URL 由环境变量提供（例如 `ZHIPUAI_EMBEDDINGS_API_KEY` / `ZHIPUAI_EMBEDDINGS_BASE_URL`）。
+
+切换模式后需重建索引：
+
+```bash
+knowflow-kb init
+```
 
 ## Ragas 测试集
 

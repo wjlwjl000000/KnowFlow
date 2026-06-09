@@ -128,23 +128,31 @@ def _load_service(config_path: Path):
     persist_dir = kb_root / ".index"
     persist_dir.mkdir(parents=True, exist_ok=True)
 
-    from knowflow.config import resolve_embedding_env
-    from llama_index.embeddings.openai import OpenAIEmbedding
+    if cfg.embedding.provider == "local":
+        from knowflow.indexing.local_embedding import LocalONNXEmbedding
 
-    api_key, base_url = resolve_embedding_env(cfg.embedding)
-    embed_kwargs: dict[str, str] = {}
-    if api_key:
-        embed_kwargs["api_key"] = api_key
-    if base_url:
-        embed_kwargs["api_base"] = base_url
-    # OpenAIEmbedding validates model against a fixed enum. For non-OpenAI
-    # providers, pass a valid OpenAI model name then override via model_name.
-    if cfg.embedding.provider != "openai":
-        embed_kwargs["model_name"] = cfg.embedding.model
-        model = "text-embedding-3-small"
+        embed_model = LocalONNXEmbedding(
+            cfg.embedding.model,
+            embed_batch_size=getattr(cfg.embedding, "batch_size", 32),
+        )
     else:
-        model = cfg.embedding.model
-    embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
+        from knowflow.config import resolve_embedding_env
+        from llama_index.embeddings.openai import OpenAIEmbedding
+
+        api_key, base_url = resolve_embedding_env(cfg.embedding)
+        embed_kwargs: dict[str, str] = {}
+        if api_key:
+            embed_kwargs["api_key"] = api_key
+        if base_url:
+            embed_kwargs["api_base"] = base_url
+        # OpenAIEmbedding validates model against a fixed enum. For non-OpenAI
+        # providers, pass a valid OpenAI model name then override via model_name.
+        if cfg.embedding.provider != "openai":
+            embed_kwargs["model_name"] = cfg.embedding.model
+            model = "text-embedding-3-small"
+        else:
+            model = cfg.embedding.model
+        embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
 
     vector_adapter = ChromaAdapter(persist_dir / "chroma", embed_model)
     bm25_adapter = BM25Adapter(persist_dir / "bm25")

@@ -17,6 +17,8 @@ from llama_index.core.retrievers.fusion_retriever import (
 )
 from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
 
+from llama_index.core.llms.mock import MockLLM
+
 from knowflow.config import RetrieverConfig
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 from knowflow.retrieval.bm25_loader import BM25Loader
@@ -95,6 +97,7 @@ def build_retriever(
             similarity_top_k=config.top_k,
             num_queries=1,
             mode=FUSION_MODES.RECIPROCAL_RANK,
+            llm=MockLLM(),
         )
 
     # hybrid_weighted (validated by RetrieverConfig to have hybrid weights)
@@ -107,6 +110,7 @@ def build_retriever(
             config.hybrid.dense_weight,
             config.hybrid.sparse_weight,
         ],
+        llm=MockLLM(),
     )
 
 

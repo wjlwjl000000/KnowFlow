@@ -133,7 +133,7 @@ def indexed_runtime():
             "报销需在返程后5个工作日内提交电子发票。",
             encoding="utf-8",
         )
-        inactive_md = docs_dir / "03_travel_reimbursement_policy_v1.md"
+        inactive_md = docs_dir / "03_travel_reimbursement_policy.md"
         inactive_md.write_text(
             "# 差旅报销制度 v1\n\n"
             "旧版报销流程：员工先自行垫付差旅费用，"
@@ -153,8 +153,8 @@ def indexed_runtime():
                     status="active",
                     version="v2.0",
                 ),
-                "documents/03_travel_reimbursement_policy_v1.md": _make_registered_doc(
-                    source_path="documents/03_travel_reimbursement_policy_v1.md",
+                "documents/03_travel_reimbursement_policy.md": _make_registered_doc(
+                    source_path="documents/03_travel_reimbursement_policy.md",
                     doc_id="31d8a0ef",
                     title="星环科技差旅与报销制度",
                     status="inactive",
@@ -225,7 +225,7 @@ def test_inactive_document_not_in_retrieval_results(indexed_runtime) -> None:
     result = indexed_runtime.ask("v1 travel policy details")
 
     sources = {c.metadata.source_path for c in result.selected_context}
-    assert "documents/03_travel_reimbursement_policy_v1.md" not in sources
+    assert "documents/03_travel_reimbursement_policy.md" not in sources
 
     # Verify that the active doc *is* present
     assert len(result.selected_context) > 0

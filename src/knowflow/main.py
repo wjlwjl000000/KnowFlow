@@ -65,20 +65,28 @@ def create_app() -> FastAPI:
     persist_dir = kb_root / ".index"
 
     # Embedding model
-    from llama_index.embeddings.openai import OpenAIEmbedding
+    if cfg.embedding.provider == "local":
+        from knowflow.indexing.local_embedding import LocalONNXEmbedding
 
-    api_key, base_url = resolve_embedding_env(cfg.embedding)
-    embed_kwargs: dict[str, str] = {}
-    if api_key:
-        embed_kwargs["api_key"] = api_key
-    if base_url:
-        embed_kwargs["api_base"] = base_url
-    if cfg.embedding.provider != "openai":
-        embed_kwargs["model_name"] = cfg.embedding.model
-        model = "text-embedding-3-small"
+        embed_model = LocalONNXEmbedding(
+            cfg.embedding.model,
+            embed_batch_size=cfg.embedding.batch_size or 32,
+        )
     else:
-        model = cfg.embedding.model
-    embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
+        from llama_index.embeddings.openai import OpenAIEmbedding
+
+        api_key, base_url = resolve_embedding_env(cfg.embedding)
+        embed_kwargs: dict[str, str] = {}
+        if api_key:
+            embed_kwargs["api_key"] = api_key
+        if base_url:
+            embed_kwargs["api_base"] = base_url
+        if cfg.embedding.provider != "openai":
+            embed_kwargs["model_name"] = cfg.embedding.model
+            model = "text-embedding-3-small"
+        else:
+            model = cfg.embedding.model
+        embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
 
     # Vector store
     from llama_index.vector_stores.chroma import ChromaVectorStore

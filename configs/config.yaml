@@ -2,7 +2,7 @@ knowledge_base:
   root: knowledge_base
   registry: documents.json
   documents_dir: documents
-  dataset: ragas_dataset.csv
+  dataset: evaluation_dataset.csv
 parser:
   type: markdown
   chunk_size: 1024
@@ -10,8 +10,9 @@ parser:
   min_chunk_size: 150
   header_path_separator: " > "
 embedding:
-  provider: embeddings
-  model: BAAI/bge-large-zh-v1.5
+  provider: local
+  model: E:/E/projects/models/bge-large-zh-v1.5
+  batch_size: 32
 retriever:
   strategy: hybrid_rrf
   top_k: 16
