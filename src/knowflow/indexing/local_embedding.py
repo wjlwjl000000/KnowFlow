@@ -1,7 +1,9 @@
-"""Local ONNX embedding adapter for llama_index.
+"""Local ONNX embedding adapter for llama_index and ragas.
 
 Uses onnxruntime + HuggingFace tokenizer to load a BERT-style ONNX model
-(e.g. bge-large-zh-v1.5) and exposes it as a llama_index BaseEmbedding.
+(e.g. bge-large-zh-v1.5) and exposes it as:
+- a llama_index BaseEmbedding (LocalONNXEmbedding)
+- a ragas modern BaseRagasEmbedding (RagasLocalEmbedding)
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from typing import Any, List, Optional
 
 import numpy as np
 from llama_index.core.base.embeddings.base import BaseEmbedding, Embedding
+from ragas.embeddings.base import BaseRagasEmbedding
 
 
 class LocalONNXEmbedding(BaseEmbedding):
@@ -124,3 +127,45 @@ class LocalONNXEmbedding(BaseEmbedding):
     @classmethod
     def class_name(cls) -> str:
         return "LocalONNXEmbedding"
+
+
+class RagasLocalEmbedding(BaseRagasEmbedding):
+    """Modern ragas ``BaseRagasEmbedding`` adapter for LocalONNXEmbedding.
+
+    ragas 0.4.x collections metrics (AnswerRelevancy, Faithfulness, etc.)
+    reject legacy wrappers like ``LlamaIndexEmbeddingsWrapper``.  This class
+    implements the modern ``BaseRagasEmbedding`` interface so the local ONNX
+    model can be used directly with those metrics.
+
+    Parameters
+    ----------
+    model_path : str
+        Path to the directory containing config.json, tokenizer files, and
+        the ``onnx/`` subdirectory with ``model.onnx``.
+    embed_batch_size : int
+        Maximum batch size for embedding calls (default 32).
+    max_length : int
+        Maximum token length (default 512).
+    """
+
+    def __init__(
+        self,
+        model_path: str,
+        embed_batch_size: int = 32,
+        max_length: int = 512,
+    ) -> None:
+        super().__init__()
+        self._onnx = LocalONNXEmbedding(
+            model_path,
+            embed_batch_size=embed_batch_size,
+            max_length=max_length,
+        )
+
+    def embed_text(self, text: str, **kwargs: Any) -> List[float]:
+        return self._onnx.get_text_embedding(text)
+
+    async def aembed_text(self, text: str, **kwargs: Any) -> List[float]:
+        return self._onnx.get_text_embedding(text)
+
+    def embed_texts(self, texts: List[str], **kwargs: Any) -> List[List[float]]:
+        return self._onnx.get_text_embedding_batch(texts)

@@ -216,14 +216,11 @@ def main() -> None:
         )
 
     def _fresh_embeddings():
-        from ragas.embeddings.base import LlamaIndexEmbeddingsWrapper
-        from knowflow.indexing.local_embedding import LocalONNXEmbedding
+        from knowflow.indexing.local_embedding import RagasLocalEmbedding
 
-        return LlamaIndexEmbeddingsWrapper(
-            LocalONNXEmbedding(
-                cfg.embedding.model,
-                embed_batch_size=cfg.embedding.batch_size or 32,
-            ),
+        return RagasLocalEmbedding(
+            cfg.embedding.model,
+            embed_batch_size=cfg.embedding.batch_size or 32,
         )
 
     def _eval_faithfulness(input, output, expected, **kwargs):
