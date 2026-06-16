@@ -276,7 +276,7 @@ class RetrievalService:
         1. Rewrite query → ``(bm25_query, vector_query)`` (async parallel).
         2. Run BM25 query against BM25 retriever.
         3. Run vector query against vector retriever.
-        4. Merge with round-robin interleave + dedup.
+        4. Merge with RRF (Reciprocal Rank Fusion) + dedup.
 
         Fallback mode (no rewriter): original single-query hybrid retriever.
         """
@@ -329,23 +329,30 @@ def _merge_dual_results(
     vector_list: list[CandidateNode],
     top_k: int,
 ) -> list[CandidateNode]:
-    """Merge BM25 and vector results: round-robin interleave + dedup.
+    """Merge BM25 and vector results via Reciprocal Rank Fusion (RRF).
 
-    Round-robin ensures both channels have fair representation before
-    either one dominates the merged list.  Duplicate chunks (identical
-    content) keep their first occurrence.
+    RRF score = 1/(k + rank).  Uses k=60 (same as llama_index default).
+    Rank is 1-based.  A chunk appearing in both lists accumulates RRF
+    scores from both channels.  Results are ordered by RRF score
+    descending and truncated to *top_k*.
     """
-    seen: set[str] = set()
-    merged: list[CandidateNode] = []
+    RRF_K = 60
 
-    max_len = max(len(bm25_list), len(vector_list))
-    for i in range(max_len):
-        for source in (bm25_list, vector_list):
-            if i < len(source):
-                node = source[i]
-                key = _chunk_key(node)
-                if key not in seen:
-                    seen.add(key)
-                    merged.append(node)
+    # Key → accumulated RRF score, node reference
+    rrf_scores: dict[str, float] = {}
+    nodes: dict[str, CandidateNode] = {}
 
-    return merged[:top_k]
+    for rank, node in enumerate(bm25_list, start=1):
+        key = _chunk_key(node)
+        score = 1.0 / (RRF_K + rank)
+        rrf_scores[key] = rrf_scores.get(key, 0.0) + score
+        nodes.setdefault(key, node)
+
+    for rank, node in enumerate(vector_list, start=1):
+        key = _chunk_key(node)
+        score = 1.0 / (RRF_K + rank)
+        rrf_scores[key] = rrf_scores.get(key, 0.0) + score
+        nodes.setdefault(key, node)
+
+    ranked = sorted(rrf_scores.items(), key=lambda item: item[1], reverse=True)
+    return [nodes[key] for key, _ in ranked[:top_k]]
