@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -70,6 +70,7 @@ def app() -> FastAPI:
     """FastAPI test app with mock RuntimeRAGService wired into AskService."""
     mock_rag = MagicMock()
     mock_rag.ask.return_value = _make_runtime_result()
+    mock_rag.ask_async = AsyncMock(return_value=_make_runtime_result())
     repo = AskRepository(db_path=":memory:")
     service = AskService(repo=repo, runtime_rag=mock_rag)
     app = FastAPI()

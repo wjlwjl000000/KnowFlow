@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -84,6 +84,7 @@ def mock_runtime_rag() -> MagicMock:
     """Mock RuntimeRAGService returning a valid result immediately."""
     mock = MagicMock()
     mock.ask.return_value = _make_runtime_result()
+    mock.ask_async = AsyncMock(return_value=_make_runtime_result())
     return mock
 
 

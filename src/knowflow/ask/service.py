@@ -88,10 +88,10 @@ class AskService:
 
             if tracer is not None:
                 with tracer.start_as_current_span("rag_ask") as span:
-                    result = self._runtime_rag.ask(question)
+                    result = await self._runtime_rag.ask_async(question)
                     trace_id_hex = format(span.get_span_context().trace_id, "032x")
             else:
-                result = self._runtime_rag.ask(question)
+                result = await self._runtime_rag.ask_async(question)
                 trace_id_hex = ""
 
             # --- selecting_context ---

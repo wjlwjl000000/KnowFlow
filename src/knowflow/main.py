@@ -16,7 +16,7 @@ from knowflow.ask.api import router as ask_router
 from knowflow.ask.repository import AskRepository
 from knowflow.ask.service import AskService
 from knowflow.retrieval.bm25_loader import BM25Loader
-from knowflow.retrieval.service import RetrievalService
+from knowflow.retrieval.service import QueryRewriter, RetrievalService
 from knowflow.runtime.service import RuntimeRAGService
 
 
@@ -120,10 +120,14 @@ def create_app() -> FastAPI:
         embed_model=embed_model,
     )
 
+    # Query rewriter (optional — disabled when query_rewriter.enabled: false)
+    rewriter = QueryRewriter(cfg.query_rewriter)
+
     # Runtime RAG service
     runtime_rag = RuntimeRAGService(
         retrieval_service=retrieval_service,
         config=cfg,
+        rewriter=rewriter,
     )
 
     # Ask repository (SQLite)

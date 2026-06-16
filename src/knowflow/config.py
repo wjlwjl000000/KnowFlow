@@ -59,6 +59,12 @@ class LLMConfig(ConfigModel):
     context_window: int = Field(gt=0)
 
 
+class QueryRewriterConfig(ConfigModel):
+    enabled: bool = False
+    provider: str = "openai"
+    model: str = "gemini-2.5-flash"
+
+
 class PhoenixConfig(ConfigModel):
     endpoint: str
     project_name: str
@@ -76,6 +82,7 @@ class RuntimeConfig(ConfigModel):
     context: ContextConfig
     response: ResponseConfig
     llm: LLMConfig
+    query_rewriter: QueryRewriterConfig = Field(default_factory=QueryRewriterConfig)
     phoenix: PhoenixConfig
     ragas: RagasConfig
 

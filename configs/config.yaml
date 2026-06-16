@@ -28,6 +28,10 @@ llm:
   model: gpt-5-mini
   prompt_id: answer_v1
   context_window: 128000
+query_rewriter:
+  enabled: true
+  provider: openai
+  model: gemini-2.5-flash
 phoenix:
   endpoint: http://localhost:6006
   project_name: knowflow-v1

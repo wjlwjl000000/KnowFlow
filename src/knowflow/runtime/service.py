@@ -17,7 +17,7 @@ from langchain_openai import ChatOpenAI
 from knowflow.config import RuntimeConfig, resolve_llm_env
 from knowflow.contracts.retrieval import CandidateNode
 from knowflow.contracts.runtime import PARTIAL_PREFIX, Citation, RuntimeResult
-from knowflow.retrieval.service import RetrievalService
+from knowflow.retrieval.service import QueryRewriter, RetrievalService
 from knowflow.runtime.models import LLMAnswerDecision
 from knowflow.runtime.prompt import build_messages
 
@@ -44,9 +44,11 @@ class RuntimeRAGService:
         *,
         system_prompt: str | None = None,
         llm=None,
+        rewriter: QueryRewriter | None = None,
     ) -> None:
         self._retrieval = retrieval_service
         self._config = config
+        self._rewriter = rewriter
         self._system_prompt: str = (
             system_prompt
             if system_prompt is not None
@@ -59,20 +61,14 @@ class RuntimeRAGService:
     # ------------------------------------------------------------------
 
     def ask(self, question: str) -> RuntimeResult:
-        """Ask a question and return a validated RuntimeResult.
+        """Ask a question and return a validated RuntimeResult (sync).
 
-        Flow:
-        1. Retrieve contexts via RetrievalService.
-        2. If no contexts: return no_evidence (NO LLM call).
-        3. Truncate to context.top_n.
-        4. Check context window; raise ValueError if exceeded (NO LLM call).
-        5. Build prompt, call LLM with structured output, validate.
-        6. On invalid output: retry with error feedback (max 2 retries).
-        7. Assemble and return RuntimeResult.
+        Uses synchronous retrieval without query rewriting.  For async
+        retrieval with rewriting, use ``ask_async()``.
         """
         t_start = time.perf_counter()
 
-        # 1. Retrieve
+        # 1. Retrieve (sync — no query rewriting)
         candidates = self._retrieval.retrieve(
             query=question, config=self._config.retriever
         )
@@ -127,6 +123,76 @@ class RuntimeRAGService:
 
         latency_ms = int((time.perf_counter() - t_start) * 1000)
         # Replace mutable result with latency baked in
+        return RuntimeResult(
+            response_type=result.response_type,
+            answer=result.answer,
+            citations=result.citations,
+            selected_context=result.selected_context,
+            total_tokens=estimated_tokens,
+            latency_ms=latency_ms,
+        )
+
+    async def ask_async(self, question: str) -> RuntimeResult:
+        """Ask a question and return a validated RuntimeResult (async).
+
+        Uses async dual-path retrieval with optional query rewriting.
+        The LLM generation remains synchronous (``invoke()``) since
+        ``ChatOpenAI.with_structured_output()`` does not expose ``ainvoke``.
+        """
+        t_start = time.perf_counter()
+
+        # 1. Retrieve (async — optional query rewriting + dual-path)
+        candidates = await self._retrieval.retrieve_async(
+            query=question,
+            config=self._config.retriever,
+            rewriter=self._rewriter,
+        )
+        selected_context = candidates[: self._config.context.top_n]
+
+        # 2-5: Same logic as ask() — LLM call with retry
+        if not selected_context:
+            return self._no_evidence_result()
+
+        estimated_tokens = self._estimate_tokens(question, selected_context)
+        if estimated_tokens > self._config.llm.context_window:
+            raise ValueError(
+                f"Context too long: estimated {estimated_tokens} tokens "
+                f"exceeds llm.context_window {self._config.llm.context_window}"
+            )
+
+        decision: LLMAnswerDecision | None = None
+        error_feedback: str | None = None
+
+        for attempt in range(MAX_RETRIES + 1):
+            system_prompt, human_prompt = build_messages(
+                self._system_prompt,
+                question,
+                selected_context,
+                error_feedback,
+            )
+            raw_decision = self.llm.invoke([
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=human_prompt),
+            ])
+
+            validation_error = _validate_decision(raw_decision, selected_context)
+            if validation_error is None:
+                decision = raw_decision
+                break
+
+            error_feedback = validation_error
+        else:
+            raise RuntimeError(
+                f"Max LLM retries ({MAX_RETRIES}) exceeded without valid output"
+            )
+
+        result = _assemble_result(
+            decision=decision,
+            selected_context=selected_context,
+            config=self._config,
+        )
+
+        latency_ms = int((time.perf_counter() - t_start) * 1000)
         return RuntimeResult(
             response_type=result.response_type,
             answer=result.answer,
