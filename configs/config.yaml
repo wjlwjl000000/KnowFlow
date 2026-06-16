@@ -31,7 +31,7 @@ llm:
 query_rewriter:
   enabled: true
   provider: google
-  model: gemini-2.5-flash
+  model: gemini-3.5-flash
 phoenix:
   endpoint: http://localhost:6006
   project_name: knowflow-v1
