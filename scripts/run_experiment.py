@@ -208,14 +208,24 @@ def main() -> None:
     print(f"Connecting to Phoenix at {endpoint}...")
     client = Client(base_url=endpoint)
 
-    # Upload dataset via dataframe
-    ds_name = f"{project_name}-{int(time.time())}"
-    print(f"Uploading dataset '{ds_name}'...")
-    dataset = client.datasets.create_dataset(
-        name=ds_name,
-        examples=examples,
-    )
-    print(f"  Dataset: {dataset.id} ({dataset.example_count} examples)")
+    # Look up or create dataset by fixed name
+    ds_name = project_name
+    print(f"Looking up dataset '{ds_name}' in Phoenix...")
+    existing = client.datasets.list()
+    dataset = None
+    for ds in existing:
+        if ds.name == ds_name:
+            dataset = client.datasets.get_dataset(dataset=ds_name)
+            print(f"  Found existing dataset: {dataset.id} ({dataset.example_count} examples)")
+            break
+
+    if dataset is None:
+        print(f"Creating dataset '{ds_name}' from CSV...")
+        dataset = client.datasets.create_dataset(
+            name=ds_name,
+            examples=examples,
+        )
+        print(f"  Dataset created: {dataset.id} ({dataset.example_count} examples)")
 
     print(f"Running experiment (rate: {EXPERIMENT_RATE_PER_MINUTE}/min)...")
     task = _make_task(runtime, rate_per_minute=EXPERIMENT_RATE_PER_MINUTE)

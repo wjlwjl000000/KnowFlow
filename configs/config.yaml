@@ -32,9 +32,7 @@ query_rewriter:
   enabled: true
   provider: deepseek
   model: deepseek-v4-flash
-reranker:
-  enabled: true
-  model_path: E:/E/projects/models/model
+
 phoenix:
   endpoint: http://localhost:6006
   project_name: knowflow-v1

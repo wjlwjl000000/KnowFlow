@@ -16,7 +16,7 @@ from knowflow.ask.api import router as ask_router
 from knowflow.ask.repository import AskRepository
 from knowflow.ask.service import AskService
 from knowflow.retrieval.bm25_loader import BM25Loader
-from knowflow.retrieval.reranker import OnnxReranker
+
 from knowflow.retrieval.service import QueryRewriter, RetrievalService
 from knowflow.runtime.service import RuntimeRAGService
 
@@ -114,17 +114,11 @@ def create_app() -> FastAPI:
         top_k=cfg.retriever.top_k,
     )
 
-    # Reranker (optional — disabled when reranker.enabled: false)
-    reranker = None
-    if cfg.reranker.enabled:
-        reranker = OnnxReranker(cfg.reranker.model_path)
-
     # Retrieval service
     retrieval_service = RetrievalService(
         vector_store=vector_store,
         bm25_loader=bm25_loader,
         embed_model=embed_model,
-        reranker=reranker,
     )
 
     # Query rewriter (optional — disabled when query_rewriter.enabled: false)

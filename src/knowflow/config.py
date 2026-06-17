@@ -65,10 +65,6 @@ class QueryRewriterConfig(ConfigModel):
     model: str = "gemini-2.5-flash"
 
 
-class RerankerConfig(ConfigModel):
-    enabled: bool = True
-    model_path: str = "E:/E/projects/models/model"
-
 
 class PhoenixConfig(ConfigModel):
     endpoint: str
@@ -88,7 +84,7 @@ class RuntimeConfig(ConfigModel):
     response: ResponseConfig
     llm: LLMConfig
     query_rewriter: QueryRewriterConfig = Field(default_factory=QueryRewriterConfig)
-    reranker: RerankerConfig = Field(default_factory=RerankerConfig)
+
     phoenix: PhoenixConfig
     ragas: RagasConfig
 
