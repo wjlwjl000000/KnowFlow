@@ -39,6 +39,7 @@ from knowflow.config import (
 )
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 from knowflow.retrieval.bm25_loader import BM25Loader
+from knowflow.retrieval.reranker import OnnxReranker
 
 _PROMPTS_DIR = Path("configs/prompts")
 
@@ -216,10 +217,12 @@ class RetrievalService:
         vector_store,
         bm25_loader: BM25Loader,
         embed_model,
+        reranker: OnnxReranker | None = None,
     ) -> None:
         self._vector_store = vector_store
         self._bm25_loader = bm25_loader
         self._embed_model = embed_model
+        self._reranker = reranker
 
     def build_retriever(self, config: RetrieverConfig):
         """Return a llama-index retriever for *config*."""
@@ -257,15 +260,16 @@ class RetrievalService:
         config: RetrieverConfig,
         rewriter: QueryRewriter | None = None,
     ) -> list[CandidateNode]:
-        """Retrieve with optional dual-path query rewriting.
+        """Retrieve with optional dual-path query rewriting and reranking.
 
         Dual-path mode (rewriter enabled):
         1. Rewrite query for BM25; vector uses original question.
         2. Run BM25 query against BM25 retriever.
         3. Run original query against vector retriever.
-        4. Merge with RRF (Reciprocal Rank Fusion) + dedup.
+        4. Rerank each channel (cross-encoder) if reranker available.
+        5. Merge by rerank score + dedup.
 
-        Fallback mode (no rewriter): original single-query hybrid retriever.
+        Fallback mode (no rewriter): original hybrid retriever + optional rerank.
         """
         if rewriter is not None and rewriter.enabled:
             bm25_query = await rewriter.rewrite(query)
@@ -277,7 +281,6 @@ class RetrievalService:
                 self._vector_store, self._embed_model, config
             )
 
-            # Retrievers are sync (no API calls), but query rewriting was async
             bm25_nodes = bm25_retriever.retrieve(bm25_query)
             vector_nodes = vector_retriever.retrieve(query)
 
@@ -292,17 +295,29 @@ class RetrievalService:
                 if c.metadata.status == "active"
             ]
 
-            return _merge_dual_results(bm25_candidates, vector_candidates, config.top_k)
+            # Rerank each channel with cross-encoder, then merge by score
+            return _rerank_and_merge(
+                self._reranker,
+                bm25_query, bm25_candidates,
+                query, vector_candidates,
+                config.top_k,
+            )
 
         # Fallback: original hybrid retriever with single query
         retriever = self.build_retriever(config)
         nodes = retriever.retrieve(query)
         candidates = [_to_candidate_node(n) for n in nodes]
-        return [c for c in candidates if c.metadata.status == "active"]
+        candidates = [c for c in candidates if c.metadata.status == "active"]
+
+        # Optional rerank on fallback results
+        if self._reranker is not None:
+            candidates = _apply_reranker(self._reranker, query, candidates)
+
+        return candidates
 
 
 # ------------------------------------------------------------------
-# Merge helpers
+# Rerank & merge helpers
 # ------------------------------------------------------------------
 
 
@@ -311,35 +326,55 @@ def _chunk_key(node: CandidateNode) -> str:
     return node.content
 
 
-def _merge_dual_results(
-    bm25_list: list[CandidateNode],
-    vector_list: list[CandidateNode],
+def _apply_reranker(
+    reranker: OnnxReranker | None,
+    query: str,
+    candidates: list[CandidateNode],
+) -> list[CandidateNode]:
+    """Rerank *candidates* with cross-encoder scores.
+
+    Returns candidates in the reranked order, with ``.score`` set to the
+    cross-encoder relevance score.  No-op if reranker is None.
+    """
+    if reranker is None or not candidates:
+        return candidates
+    chunks = [c.content for c in candidates]
+    ranked = reranker.rerank(query, chunks)
+    result: list[CandidateNode] = []
+    for idx, score in ranked:
+        node = candidates[idx]
+        node.score = score
+        result.append(node)
+    return result
+
+
+def _rerank_and_merge(
+    reranker: OnnxReranker | None,
+    bm25_query: str,
+    bm25_candidates: list[CandidateNode],
+    vector_query: str,
+    vector_candidates: list[CandidateNode],
     top_k: int,
 ) -> list[CandidateNode]:
-    """Merge BM25 and vector results via Reciprocal Rank Fusion (RRF).
+    """Rerank each channel, then merge by cross-encoder score + dedup.
 
-    RRF score = 1/(k + rank).  Uses k=60 (same as llama_index default).
-    Rank is 1-based.  A chunk appearing in both lists accumulates RRF
-    scores from both channels.  Results are ordered by RRF score
-    descending and truncated to *top_k*.
+    Both channels share the same reranker model, so scores are on an
+    identical scale and can be directly compared.
     """
-    RRF_K = 60
+    bm25_reranked = _apply_reranker(reranker, bm25_query, bm25_candidates)
+    vector_reranked = _apply_reranker(reranker, vector_query, vector_candidates)
 
-    # Key → accumulated RRF score, node reference
-    rrf_scores: dict[str, float] = {}
-    nodes: dict[str, CandidateNode] = {}
-
-    for rank, node in enumerate(bm25_list, start=1):
+    # Merge by score descending, dedup
+    seen: set[str] = set()
+    merged: list[CandidateNode] = []
+    for node in sorted(
+        bm25_reranked + vector_reranked,
+        key=lambda n: n.score or 0,
+        reverse=True,
+    ):
         key = _chunk_key(node)
-        score = 1.0 / (RRF_K + rank)
-        rrf_scores[key] = rrf_scores.get(key, 0.0) + score
-        nodes.setdefault(key, node)
+        if key not in seen:
+            seen.add(key)
+            merged.append(node)
 
-    for rank, node in enumerate(vector_list, start=1):
-        key = _chunk_key(node)
-        score = 1.0 / (RRF_K + rank)
-        rrf_scores[key] = rrf_scores.get(key, 0.0) + score
-        nodes.setdefault(key, node)
-
-    ranked = sorted(rrf_scores.items(), key=lambda item: item[1], reverse=True)
-    return [nodes[key] for key, _ in ranked[:top_k]]
+    return merged[:top_k]
