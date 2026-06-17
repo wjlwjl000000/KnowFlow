@@ -152,43 +152,33 @@ def build_retriever(
 
 
 class QueryRewriter:
-    """Rewrite user queries into BM25/keyword and vector/semantic versions.
+    """Rewrite user queries into BM25/keyword-optimized form.
 
-    Uses a fast LLM (Gemini 2.5 Flash default) via OpenAI-compatible API.
-    Two rewrites run concurrently via ``asyncio.gather`` so wall-clock time
-    equals a single LLM call.
+    Uses a fast LLM via OpenAI-compatible API.  Only the BM25/keyword
+    query is rewritten; vector retrieval uses the original question.
     """
 
     def __init__(self, config: QueryRewriterConfig) -> None:
         self._config = config
         self._llm: ChatOpenAI | None = None
         self._bm25_prompt: str | None = None
-        self._vector_prompt: str | None = None
 
     @property
     def enabled(self) -> bool:
         return self._config.enabled
 
-    async def rewrite(self, question: str) -> tuple[str, str]:
-        """Return ``(bm25_query, vector_query)`` in parallel."""
+    async def rewrite(self, question: str) -> str:
+        """Return BM25-optimized rewritten query."""
         if self._llm is None:
             self._init_llm()
-        bm25_q, vec_q = await asyncio.gather(
-            self._rewrite_one(question, self._bm25_prompt),
-            self._rewrite_one(question, self._vector_prompt),
-        )
-        return bm25_q, vec_q
-
-    async def _rewrite_one(self, question: str, system_prompt: str) -> str:
-        """Call LLM for one rewrite, return stripped response text."""
         response = await self._llm.ainvoke([
-            SystemMessage(content=system_prompt),
+            SystemMessage(content=self._bm25_prompt),
             HumanMessage(content=question),
         ])
         return response.content.strip()
 
     def _init_llm(self) -> None:
-        """Lazy-init LLM and load prompt templates from disk."""
+        """Lazy-init LLM and load prompt template from disk."""
         api_key, base_url = resolve_llm_env(self._config)
         extra: dict[str, str] = {}
         if api_key:
@@ -199,9 +189,6 @@ class QueryRewriter:
 
         self._bm25_prompt = (
             _PROMPTS_DIR / "rewrite_bm25.md"
-        ).read_text(encoding="utf-8")
-        self._vector_prompt = (
-            _PROMPTS_DIR / "rewrite_vector.md"
         ).read_text(encoding="utf-8")
 
 
@@ -273,15 +260,15 @@ class RetrievalService:
         """Retrieve with optional dual-path query rewriting.
 
         Dual-path mode (rewriter enabled):
-        1. Rewrite query → ``(bm25_query, vector_query)`` (async parallel).
+        1. Rewrite query for BM25; vector uses original question.
         2. Run BM25 query against BM25 retriever.
-        3. Run vector query against vector retriever.
+        3. Run original query against vector retriever.
         4. Merge with RRF (Reciprocal Rank Fusion) + dedup.
 
         Fallback mode (no rewriter): original single-query hybrid retriever.
         """
         if rewriter is not None and rewriter.enabled:
-            bm25_query, vector_query = await rewriter.rewrite(query)
+            bm25_query = await rewriter.rewrite(query)
 
             bm25_retriever = self._bm25_loader.load_filtered(
                 filters=active_status_filter()
@@ -292,7 +279,7 @@ class RetrievalService:
 
             # Retrievers are sync (no API calls), but query rewriting was async
             bm25_nodes = bm25_retriever.retrieve(bm25_query)
-            vector_nodes = vector_retriever.retrieve(vector_query)
+            vector_nodes = vector_retriever.retrieve(query)
 
             bm25_candidates = [
                 c

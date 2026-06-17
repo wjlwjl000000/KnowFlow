@@ -12,6 +12,7 @@ import ast
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, TextIO
@@ -50,6 +51,7 @@ import chromadb
 
 RAGAS_EVALUATOR_MAX_TOKENS = 8192
 EXPERIMENT_DATASET_LIMIT = 48
+EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 
 def _parse_reference_contexts(value: str) -> list[str]:
@@ -162,11 +164,32 @@ def _build_rag_service():
     return RuntimeRAGService(retrieval_service=retrieval, config=cfg), cfg
 
 
-def _make_task(runtime: RuntimeRAGService):
-    def task(example_input) -> dict:
-        return rag_task(example_input, runtime)
+def _make_task(runtime: RuntimeRAGService, rate_per_minute: int = 0):
+    """Build the task function for Phoenix experiment.
 
-    return task
+    When *rate_per_minute* > 0, each call waits so that at most N calls
+    happen per minute.  Thread-safe: Phoenix may run tasks concurrently.
+    """
+    task_fn = lambda example_input: rag_task(example_input, runtime)
+
+    if rate_per_minute <= 0:
+        return task_fn
+
+    delay = 60.0 / rate_per_minute
+    lock = threading.Lock()
+    next_allowed = [0.0]  # mutable closure
+
+    def rate_limited_task(example_input) -> dict:
+        with lock:
+            now = time.time()
+            wait = next_allowed[0] - now
+            if wait > 0:
+                time.sleep(wait)
+            result = task_fn(example_input)
+            next_allowed[0] = time.time() + delay
+            return result
+
+    return rate_limited_task
 
 
 def main() -> None:
@@ -194,8 +217,8 @@ def main() -> None:
     )
     print(f"  Dataset: {dataset.id} ({dataset.example_count} examples)")
 
-    print("Running experiment...")
-    task = _make_task(runtime)
+    print(f"Running experiment (rate: {EXPERIMENT_RATE_PER_MINUTE}/min)...")
+    task = _make_task(runtime, rate_per_minute=EXPERIMENT_RATE_PER_MINUTE)
 
     from ragas.metrics.collections.faithfulness import Faithfulness
     from ragas.metrics.collections.answer_relevancy import AnswerRelevancy
