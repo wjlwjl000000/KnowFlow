@@ -31,7 +31,7 @@ from openai import AsyncOpenAI
 from phoenix.client import Client
 from ragas.llms import llm_factory
 
-from knowflow.config import load_runtime_config, resolve_embedding_env
+from knowflow.config import load_runtime_config
 from knowflow.evaluation.evaluators import (
     answer_relevancy_evaluator,
     context_precision_evaluator,
@@ -40,17 +40,11 @@ from knowflow.evaluation.evaluators import (
     non_llm_context_recall_evaluator,   # Non-LLM, active in evaluators list
 )
 from knowflow.evaluation.experiment import rag_task
-from knowflow.runtime.service import RuntimeRAGService
-from knowflow.retrieval.bm25_loader import BM25Loader
-from knowflow.retrieval.service import RetrievalService
-from llama_index.embeddings.openai import OpenAIEmbedding
-from llama_index.core import Settings
-from llama_index.vector_stores.chroma import ChromaVectorStore
-import chromadb
 
 
 RAGAS_EVALUATOR_MAX_TOKENS = 8192
 EXPERIMENT_DATASET_LIMIT = 48
+
 EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 
@@ -119,52 +113,14 @@ def _make_ragas_llm(*, model: str, api_key_env: str, base_url_env: str):
 
 
 def _build_rag_service():
+    """Build RuntimeRAGService via the shared factory (same as online)."""
+    from knowflow.runtime.service import build_runtime_rag
+
     cfg = load_runtime_config("configs/config.yaml")
-    kb_root = Path(cfg.knowledge_base.root)
-    persist_dir = kb_root / ".index"
-
-    if cfg.embedding.provider == "local":
-        from knowflow.indexing.local_embedding import LocalONNXEmbedding
-
-        embed_model = LocalONNXEmbedding(
-            cfg.embedding.model,
-            embed_batch_size=cfg.embedding.batch_size or 32,
-        )
-    else:
-        api_key, base_url = resolve_embedding_env(cfg.embedding)
-        embed_kwargs: dict[str, str] = {}
-        if api_key:
-            embed_kwargs["api_key"] = api_key
-        if base_url:
-            embed_kwargs["api_base"] = base_url
-        if cfg.embedding.provider != "openai":
-            embed_kwargs["model_name"] = cfg.embedding.model
-            model = "text-embedding-3-small"
-        else:
-            model = cfg.embedding.model
-        embed_model = OpenAIEmbedding(model=model, **embed_kwargs)
-
-    Settings.llm = None
-
-    chroma_client = chromadb.PersistentClient(path=str(persist_dir / "chroma"))
-    chroma_collection = chroma_client.get_collection(name="knowflow_v1")
-    vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
-
-    bm25_loader = BM25Loader(
-        persist_dir=persist_dir / "bm25" / "bm25_index",
-        top_k=cfg.retriever.top_k,
-    )
-
-    retrieval = RetrievalService(
-        vector_store=vector_store,
-        bm25_loader=bm25_loader,
-        embed_model=embed_model,
-    )
-
-    return RuntimeRAGService(retrieval_service=retrieval, config=cfg), cfg
+    return build_runtime_rag(cfg), cfg
 
 
-def _make_task(runtime: RuntimeRAGService, rate_per_minute: int = 0):
+def _make_task(runtime, rate_per_minute: int = 0):
     """Build the task function for Phoenix experiment.
 
     When *rate_per_minute* > 0, each call waits so that at most N calls
@@ -212,14 +168,11 @@ def main() -> None:
     ds_name = project_name
     print(f"Looking up dataset '{ds_name}' in Phoenix...")
     existing = client.datasets.list()
-    dataset = None
-    for ds in existing:
-        if ds.name == ds_name:
-            dataset = client.datasets.get_dataset(dataset=ds_name)
-            print(f"  Found existing dataset: {dataset.id} ({dataset.example_count} examples)")
-            break
-
-    if dataset is None:
+    ds_dict = next((d for d in existing if d["name"] == ds_name), None)
+    if ds_dict is not None:
+        dataset = client.datasets.get_dataset(dataset=ds_dict["id"])
+        print(f"  Found existing dataset: {dataset.id} ({dataset.example_count} examples)")
+    else:
         print(f"Creating dataset '{ds_name}' from CSV...")
         dataset = client.datasets.create_dataset(
             name=ds_name,

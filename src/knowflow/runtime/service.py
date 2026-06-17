@@ -300,6 +300,84 @@ def _validate_decision(
     return f"unknown response_type: {decision.response_type!r}"
 
 
+# ------------------------------------------------------------------
+# Shared factory
+# ------------------------------------------------------------------
+
+
+def build_runtime_rag(config: RuntimeConfig) -> RuntimeRAGService:
+    """Build a fully wired RuntimeRAGService from config.
+
+    Single factory shared by the online server (main.py) and offline
+    evaluation (run_experiment.py) so pipeline improvements propagate
+    to both automatically.
+    """
+    from pathlib import Path
+
+    kb_root = Path(config.knowledge_base.root)
+    persist_dir = kb_root / ".index"
+
+    # Embedding model
+    if config.embedding.provider == "local":
+        from knowflow.indexing.local_embedding import LocalONNXEmbedding
+
+        embed_model = LocalONNXEmbedding(
+            config.embedding.model,
+            embed_batch_size=config.embedding.batch_size or 32,
+        )
+    else:
+        from llama_index.embeddings.openai import OpenAIEmbedding
+
+        api_key, base_url = resolve_embedding_env(config.embedding)
+        embed_kwargs: dict[str, str] = {}
+        if api_key:
+            embed_kwargs["api_key"] = api_key
+        if base_url:
+            embed_kwargs["api_base"] = base_url
+        if config.embedding.provider != "openai":
+            embed_kwargs["model_name"] = config.embedding.model
+            model = "text-embedding-3-small"
+        else:
+            model = config.embedding.model
+        embed_model = OpenAIEmbedding(model=model, embed_batch_size=64, **embed_kwargs)
+
+    # Disable llama-index global LLM
+    from llama_index.core import Settings
+    Settings.llm = None
+
+    # Vector store
+    from llama_index.vector_stores.chroma import ChromaVectorStore
+    import chromadb
+
+    chroma_client = chromadb.PersistentClient(path=str(persist_dir / "chroma"))
+    chroma_collection = chroma_client.get_collection(name="knowflow_v1")
+    vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
+
+    # BM25 loader
+    from knowflow.retrieval.bm25_loader import BM25Loader
+
+    bm25_loader = BM25Loader(
+        persist_dir=persist_dir / "bm25" / "bm25_index",
+        top_k=config.retriever.top_k,
+    )
+
+    # Retrieval service
+    retrieval = RetrievalService(
+        vector_store=vector_store,
+        bm25_loader=bm25_loader,
+        embed_model=embed_model,
+    )
+
+    # Query rewriter
+    rewriter = QueryRewriter(config.query_rewriter)
+
+    return RuntimeRAGService(
+        retrieval_service=retrieval,
+        config=config,
+        rewriter=rewriter,
+    )
+
+
 def _assemble_result(
     *,
     decision: LLMAnswerDecision,
