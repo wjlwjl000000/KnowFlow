@@ -37,9 +37,13 @@ from knowflow.config import (
     RetrieverConfig,
     resolve_llm_env,
 )
+from typing import TYPE_CHECKING
+
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 from knowflow.retrieval.bm25_loader import BM25Loader
-from knowflow.retrieval.reranker import OnnxReranker
+
+if TYPE_CHECKING:
+    from knowflow.retrieval.reranker import OnnxReranker
 
 
 _PROMPTS_DIR = Path("configs/prompts")
