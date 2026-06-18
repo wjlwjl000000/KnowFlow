@@ -271,7 +271,7 @@ class RetrievalService:
         1. Rewrite query for BM25; vector uses original question.
         2. Run BM25 query against BM25 retriever.
         3. Run original query against vector retriever.
-        4. Rerank each channel (cross-encoder) if reranker available.
+        4. Rerank each channel via LlamaIndex postprocessor.
         5. Merge by rerank score + dedup.
 
         Fallback mode (no rewriter): original hybrid retriever + optional rerank.
@@ -289,119 +289,59 @@ class RetrievalService:
             bm25_nodes = bm25_retriever.retrieve(bm25_query)
             vector_nodes = vector_retriever.retrieve(query)
 
+            # Rerank at LlamaIndex level (NodeWithScore) — auto-traced by OpenInference
+            if self._reranker is not None:
+                from llama_index.core import QueryBundle
+                bm25_nodes = self._reranker.postprocess_nodes(
+                    bm25_nodes, QueryBundle(bm25_query)
+                )
+                vector_nodes = self._reranker.postprocess_nodes(
+                    vector_nodes, QueryBundle(query)
+                )
+
+            # Convert to CandidateNode and merge by score
             bm25_candidates = [
-                c
-                for c in (_to_candidate_node(n) for n in bm25_nodes)
+                c for c in (_to_candidate_node(n) for n in bm25_nodes)
                 if c.metadata.status == "active"
             ]
             vector_candidates = [
-                c
-                for c in (_to_candidate_node(n) for n in vector_nodes)
+                c for c in (_to_candidate_node(n) for n in vector_nodes)
                 if c.metadata.status == "active"
             ]
-
-            # Rerank each channel, then merge by cross-encoder score + dedup
-            return _rerank_and_merge(
-                self._reranker,
-                bm25_query, bm25_candidates,
-                query, vector_candidates,
-                config.top_k,
+            return _merge_candidates(
+                bm25_candidates, vector_candidates, config.top_k
             )
 
         # Fallback: original hybrid retriever with single query
         retriever = self.build_retriever(config)
         nodes = retriever.retrieve(query)
+
+        if self._reranker is not None:
+            from llama_index.core import QueryBundle
+            nodes = self._reranker.postprocess_nodes(
+                nodes, QueryBundle(query)
+            )
+
         candidates = [_to_candidate_node(n) for n in nodes]
         candidates = [c for c in candidates if c.metadata.status == "active"]
-
-        # Optional rerank on fallback results
-        if self._reranker is not None:
-            candidates = _apply_reranker(self._reranker, query, candidates, channel="hybrid")
-
         return candidates
 
 
 # ------------------------------------------------------------------
-# Rerank helpers
+# Merge helper
 # ------------------------------------------------------------------
 
 
-def _apply_reranker(
-    reranker: OnnxReranker,
-    query: str,
-    candidates: list[CandidateNode],
-    *,
-    channel: str = "",
-) -> list[CandidateNode]:
-    """Rerank *candidates* with cross-encoder scores.
-
-    Returns candidates in the reranked order, with ``.score`` set to the
-    cross-encoder relevance score.  When an OpenTelemetry tracer is available
-    the rerank call is wrapped in a span (``rerank`` or ``rerank.{channel}``).
-    """
-    if not candidates:
-        return candidates
-
-    span_name = f"rerank.{channel}" if channel else "rerank"
-    try:
-        from opentelemetry import trace
-        tracer = trace.get_tracer("knowflow")
-        span = tracer.start_span(span_name)
-    except Exception:
-        span = None
-
-    try:
-        chunks = [c.content for c in candidates]
-        ranked = reranker.rerank(query, chunks)
-        result: list[CandidateNode] = []
-        for idx, score in ranked:
-            node = candidates[idx]
-            node.score = score
-            result.append(node)
-
-        if span is not None:
-            span.set_attribute("rerank.channel", channel or "unknown")
-            span.set_attribute("rerank.input_count", len(candidates))
-            span.set_attribute("rerank.output_count", len(result))
-    finally:
-        if span is not None:
-            span.end()
-
-    return result
-
-
-def _rerank_and_merge(
-    reranker: OnnxReranker | None,
-    bm25_query: str,
-    bm25_candidates: list[CandidateNode],
-    vector_query: str,
-    vector_candidates: list[CandidateNode],
+def _merge_candidates(
+    primary: list[CandidateNode],
+    secondary: list[CandidateNode],
     top_k: int,
 ) -> list[CandidateNode]:
-    """Rerank each channel, then merge by cross-encoder score + dedup.
-
-    Both channels share the same reranker model, so scores are on an
-    identical scale and can be directly compared.  When *reranker* is None,
-    falls back to BM25-first concatenation + dedup.
-    """
-    if reranker is None:
-        seen: set[str] = set()
-        merged: list[CandidateNode] = []
-        for node in bm25_candidates + vector_candidates:
-            key = node.content
-            if key not in seen:
-                seen.add(key)
-                merged.append(node)
-        return merged[:top_k]
-
-    bm25_reranked = _apply_reranker(reranker, bm25_query, bm25_candidates, channel="bm25")
-    vector_reranked = _apply_reranker(reranker, vector_query, vector_candidates, channel="vector")
-
-    # Merge by score descending, dedup (keep higher score on collision)
+    """Merge two candidate lists by score descending, dedup by content."""
     seen: set[str] = set()
     merged: list[CandidateNode] = []
     for node in sorted(
-        bm25_reranked + vector_reranked,
+        primary + secondary,
         key=lambda n: n.score or 0,
         reverse=True,
     ):
@@ -409,5 +349,4 @@ def _rerank_and_merge(
         if key not in seen:
             seen.add(key)
             merged.append(node)
-
     return merged[:top_k]
