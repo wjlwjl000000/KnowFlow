@@ -12,7 +12,10 @@ LLM call, then each version is run against its own retriever and merged.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
+
+_logger = logging.getLogger(__name__)
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
@@ -338,8 +341,13 @@ def _apply_reranker(
     """
     if not candidates:
         return candidates
+    _logger.info("Reranking %d chunks for query: %s...", len(candidates), query[:80])
     chunks = [c.content for c in candidates]
     ranked = reranker.rerank(query, chunks)
+    _logger.info(
+        "Rerank top-3 scores: %s",
+        [(score, chunks[idx][:60]) for idx, score in ranked[:3]],
+    )
     result: list[CandidateNode] = []
     for idx, score in ranked:
         node = candidates[idx]
@@ -388,4 +396,11 @@ def _rerank_and_merge(
             seen.add(key)
             merged.append(node)
 
-    return merged[:top_k]
+    final = merged[:top_k]
+    _logger.info(
+        "Merge result: %d candidates → top-%d, scores [%s]",
+        len(bm25_reranked) + len(vector_reranked),
+        len(final),
+        ", ".join(f"{n.score:.4f}" for n in final if n.score is not None),
+    )
+    return final
