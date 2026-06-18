@@ -1,17 +1,7 @@
 """KnowFlow FastAPI application entry point."""
 
-import logging
 import warnings
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
 warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*")
-# Keep third-party loggers quiet unless they error
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("openai").setLevel(logging.WARNING)
 
 from pathlib import Path
 

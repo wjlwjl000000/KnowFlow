@@ -12,10 +12,7 @@ LLM call, then each version is run against its own retriever and merged.
 from __future__ import annotations
 
 import asyncio
-import logging
 from pathlib import Path
-
-_logger = logging.getLogger(__name__)
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
@@ -319,7 +316,7 @@ class RetrievalService:
 
         # Optional rerank on fallback results
         if self._reranker is not None:
-            candidates = _apply_reranker(self._reranker, query, candidates)
+            candidates = _apply_reranker(self._reranker, query, candidates, channel="hybrid")
 
         return candidates
 
@@ -333,26 +330,43 @@ def _apply_reranker(
     reranker: OnnxReranker,
     query: str,
     candidates: list[CandidateNode],
+    *,
+    channel: str = "",
 ) -> list[CandidateNode]:
     """Rerank *candidates* with cross-encoder scores.
 
     Returns candidates in the reranked order, with ``.score`` set to the
-    cross-encoder relevance score.
+    cross-encoder relevance score.  When an OpenTelemetry tracer is available
+    the rerank call is wrapped in a span (``rerank`` or ``rerank.{channel}``).
     """
     if not candidates:
         return candidates
-    _logger.info("Reranking %d chunks for query: %s...", len(candidates), query[:80])
-    chunks = [c.content for c in candidates]
-    ranked = reranker.rerank(query, chunks)
-    _logger.info(
-        "Rerank top-3 scores: %s",
-        [(score, chunks[idx][:60]) for idx, score in ranked[:3]],
-    )
-    result: list[CandidateNode] = []
-    for idx, score in ranked:
-        node = candidates[idx]
-        node.score = score
-        result.append(node)
+
+    span_name = f"rerank.{channel}" if channel else "rerank"
+    try:
+        from opentelemetry import trace
+        tracer = trace.get_tracer("knowflow")
+        span = tracer.start_span(span_name)
+    except Exception:
+        span = None
+
+    try:
+        chunks = [c.content for c in candidates]
+        ranked = reranker.rerank(query, chunks)
+        result: list[CandidateNode] = []
+        for idx, score in ranked:
+            node = candidates[idx]
+            node.score = score
+            result.append(node)
+
+        if span is not None:
+            span.set_attribute("rerank.channel", channel or "unknown")
+            span.set_attribute("rerank.input_count", len(candidates))
+            span.set_attribute("rerank.output_count", len(result))
+    finally:
+        if span is not None:
+            span.end()
+
     return result
 
 
@@ -380,8 +394,8 @@ def _rerank_and_merge(
                 merged.append(node)
         return merged[:top_k]
 
-    bm25_reranked = _apply_reranker(reranker, bm25_query, bm25_candidates)
-    vector_reranked = _apply_reranker(reranker, vector_query, vector_candidates)
+    bm25_reranked = _apply_reranker(reranker, bm25_query, bm25_candidates, channel="bm25")
+    vector_reranked = _apply_reranker(reranker, vector_query, vector_candidates, channel="vector")
 
     # Merge by score descending, dedup (keep higher score on collision)
     seen: set[str] = set()
@@ -396,11 +410,4 @@ def _rerank_and_merge(
             seen.add(key)
             merged.append(node)
 
-    final = merged[:top_k]
-    _logger.info(
-        "Merge result: %d candidates → top-%d, scores [%s]",
-        len(bm25_reranked) + len(vector_reranked),
-        len(final),
-        ", ".join(f"{n.score:.4f}" for n in final if n.score is not None),
-    )
-    return final
+    return merged[:top_k]
