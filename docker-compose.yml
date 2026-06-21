@@ -1,0 +1,45 @@
+version: "3.8"
+
+services:
+
+  fastapi:
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+    container_name: knowflow-fastapi
+    ports:
+      - "8000:8000"
+    environment:
+      - CHATGPT_API_KEY=${CHATGPT_API_KEY}
+      - CHATGPT_BASE_URL=${CHATGPT_BASE_URL}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL}
+    volumes:
+      - ./knowledge_base:/app/knowledge_base
+      - ./configs:/app/configs
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile.gateway
+    container_name: knowflow-gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - fastapi
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    container_name: knowflow-nginx
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - gateway
+    restart: unless-stopped
