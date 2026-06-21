@@ -1,0 +1,22 @@
+# KnowFlow FastAPI 服务镜像
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# 安装系统依赖（chromadb 需要 C++ 运行时库）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+
+# 复制并安装 Python 依赖（先建空 src/ 满足 setuptools src-layout）
+COPY pyproject.toml .
+RUN mkdir -p src && pip install --no-cache-dir -e ".[test]"
+
+# 复制源码
+COPY src/ src/
+
+# 暴露端口
+EXPOSE 8000
+
+# 启动命令
+CMD ["python", "-m", "uvicorn", "knowflow.main:app", "--host", "0.0.0.0", "--port", "8000"]
