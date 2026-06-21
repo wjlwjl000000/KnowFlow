@@ -27,18 +27,22 @@ Java Gateway 是一个**透明网关层**，对现有 Python FastAPI 服务做�
 | **Spring Cloud Gateway** | API 路由、过滤器链 | Phase 1 |
 | **Spring Security** | 认证框架 | Phase 2 |
 | **JWT (jjwt)** | 无状态令牌签发与校验 | Phase 2 |
+| **PostgreSQL** | 用户数据库（生产级关系数据库） | Phase 2 |
 | **Redis** | Token 黑名单、限流计数、刷新令牌 | Phase 2 |
-| **H2 Database** | 嵌入式用户数据库（可升迁 MySQL/PG） | Phase 2 |
-| **Nacos** | 服务注册发现、动态配置中心 | Phase 3 |
-| **RabbitMQ** | 异步任务队列（长耗时 RAG 任务解耦） | Phase 3 |
+| **Spring Actuator + Micrometer** | 健康检查、JVM 指标、性能埋点 | Phase 3 |
+| **Prometheus + Grafana** | 指标采集、可视化仪表盘、告警 | Phase 3 |
+| **ELK / Loki + Promtail** | 日志聚合、全文检索、错误追踪 | Phase 3 |
 | **Docker Compose** | 本地开发 / 单机部署编排 | Phase 1 |
-| **Kubernetes** | 生产集群编排 | Phase 3 |
+| **RabbitMQ** | 异步任务队列（长耗时 RAG 任务解耦） | Phase 4 |
+| **Kubernetes** | 生产集群编排、自动扩缩容 | Phase 4 |
+
+> **Nacos 暂不引入。** 当前服务数量少（Gateway + FastAPI），Docker DNS 或 K8s Service 足够满足服务发现需求。等服务实例数量明显增加、部署环境复杂后再评估。
 
 ### 0.3 开发节奏
 
 ```text
-Phase 1 (最简通路)  →  Phase 2 (安全加固)  →  Phase 3 (服务治理)
-   Nginx+Gateway+FastAPI   +JWT+Redis+RateLimit   +Nacos+RabbitMQ+K8s
+Phase 1 (最简通路)     →  Phase 2 (安全加固)        →  Phase 3 (可观测性)       →  Phase 4 (服务治理)
+   Nginx+Gateway+FastAPI     +PG+Redis+JWT+RateLimit    +监控+日志+生产化Compose    +RabbitMQ+K8s
 ```
 
 ---
@@ -63,9 +67,9 @@ Phase 1 (最简通路)  →  Phase 2 (安全加固)  →  Phase 3 (服务治理)
               ┌────────────┼────────────────┐
               │            │                │
         ┌─────▼─────┐ ┌────▼────┐   ┌──────▼──────┐
-        │   Auth    │ │  Redis  │   │    Nacos    │
-        │  Service  │ │  :6379  │   │   :8848     │
-        │  (内置)    │ │         │   │  (Phase 3)  │
+        │PostgreSQL │ │  Redis  │   │ Prometheus  │
+        │  :5432    │ │  :6379  │   │ + Grafana   │
+        │           │ │         │   │  (Phase 3)  │
         └───────────┘ └─────────┘   └─────────────┘
                            │
                      ┌─────▼─────┐
@@ -80,10 +84,13 @@ Phase 1 (最简通路)  →  Phase 2 (安全加固)  →  Phase 3 (服务治理)
 |------|-----------|
 | Nginx | 解密 HTTPS、托管前端 HTML/CSS/JS、转发 /api/ 到 Gateway |
 | Gateway | 匹配路由规则、校验 JWT、限流计数、熔断降级、透传请求 |
-| Auth Service | 注册/登录/刷新/登出、签发 JWT、密码加密存储 |
+| Auth Service | 注册/登录/刷新/登出、签发 JWT、密码加密存储（内置在 Gateway 进程中） |
+| PostgreSQL | 持久化用户数据（替代 H2），生产级关系数据库 |
 | Redis | 缓存限流计数器、Token 黑名单、刷新令牌白名单 |
-| Nacos | 服务注册发现（Gateway 自动发现 FastAPI 实例）、动态配置热更新 |
-| RabbitMQ | 解耦长耗时 RAG 任务（异步消费、削峰填谷） |
+| Prometheus + Grafana | 指标采集与可视化：QPS、延迟、错误率、JVM 堆内存（Phase 3） |
+| ELK / Loki | 日志聚合：全链路日志搜索、错误追踪、慢请求告警（Phase 3） |
+| RabbitMQ | 解耦长耗时 RAG 任务（异步消费、削峰填谷）（Phase 4） |
+| Kubernetes | 集群编排：滚动更新、自动扩缩容、自愈（Phase 4） |
 | FastAPI | 不做任何改动，收到普通 HTTP 请求，照常返回 |
 
 ### 1.3 关键设计决策
@@ -498,14 +505,14 @@ JWT 结构：Header.Payload.Signature
             <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
 
-        <!-- JPA + H2：用户数据持久化（嵌入式数据库，零安装，可升迁 MySQL/PG） -->
+        <!-- JPA + PostgreSQL：用户数据持久化 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
         </dependency>
 
@@ -598,18 +605,18 @@ spring:
           min-idle: 2
 
   # =====================================================================
-  # H2 数据库（用户表存储）
+  # PostgreSQL 数据库（用户表存储）
   # =====================================================================
   datasource:
-    # 文件持久化模式：docker restart 后数据不丢失
-    url: jdbc:h2:file:/data/auth-db;DB_CLOSE_ON_EXIT=FALSE
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
+    url: jdbc:postgresql://postgres:5432/knowflow    # Docker Compose 服务名 + 库名
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USERNAME:knowflow}                # 通过环境变量注入
+    password: ${DB_PASSWORD:change-me}               # 生产环境必须通过环境变量覆盖
   jpa:
     hibernate:
       ddl-auto: update            # 自动创建/更新表（开发模式，生产改为 validate）
     show-sql: false
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
 
   # =====================================================================
   # Gateway 路由
@@ -1023,10 +1030,29 @@ services:
       - "8080:8080"
     depends_on:
       - fastapi
+      - postgres                    # 【新增依赖】
       - redis                       # 【新增依赖】
     environment:
       - JWT_SECRET=${JWT_SECRET}    # 【新增】密钥从环境变量注入
+      - DB_USERNAME=${DB_USERNAME}
+      - DB_PASSWORD=${DB_PASSWORD}
       - REDIS_HOST=redis
+    restart: unless-stopped
+
+  # =====================================================================
+  # PostgreSQL — Phase 2 新增（替代 H2）
+  # =====================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: knowflow-postgres
+    ports:
+      - "5432:5432"                 # 映射出来方便调试
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-knowflow}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me}
+      POSTGRES_DB: knowflow
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data  # 数据持久化到宿主机
     restart: unless-stopped
 
   # =====================================================================
@@ -1059,40 +1085,252 @@ services:
 | **Reactive 编程** | Gateway 用 Netty 异步 IO。Reactive 方式调 Redis 不阻塞工作线程，保持高并发 |
 | **令牌桶 vs 固定窗口** | 固定窗口存在"窗口边界突发"漏洞；令牌桶平滑补充，天然削峰 |
 | **全局过滤器 (GlobalFilter)** | Gateway 的扩展点：所有路由的请求都会经过。Order 值控制执行顺序 |
+| **为什么 Phase 2 直接用 PostgreSQL** | 避免 H2→PG 的数据库迁移。加一个 PG 容器只是一行配置，但省掉了后续数据迁移的麻烦 |
 
 ---
 
-## 4. Phase 3 — 服务治理 + 消息队列 + Kubernetes
+## 4. Phase 3 — 可观测性 + 生产级 Docker Compose
 
 ### 4.1 目标
 
-在 Phase 2 安全完好的基础上，引入服务注册发现（Nacos）、动态配置（Nacos Config）、异步任务解耦（RabbitMQ），并最终部署到 Kubernetes 集群。
+在 Phase 2 安全完好的基础上，补充监控、日志、告警三大可观测性能力。同时将 Docker Compose 提升到单机生产标准：资源限制、健康检查、持久化策略。**先知道系统是否健康，再考虑上 K8s。**
 
 ### 4.2 验证标准
 
 ```bash
-# 1. Nacos 控制台可见 Gateway 和 FastAPI 均已注册
-open http://localhost:8848/nacos
+# 1. Grafana 仪表盘可见（访问 http://localhost:3000）
+#    → 看到 Gateway 的 QPS、P99 延迟、错误率、JVM 堆内存
 
-# 2. 动态调整限流参数无需重启 Gateway
-#    在 Nacos 配置中心修改 rate-limit 参数 → Gateway 热更新
+# 2. 健康检查端点正常
+curl http://localhost:8080/actuator/health
+# → {"status":"UP","components":{"db":{"status":"UP"},"redis":{"status":"UP"}}}
 
-# 3. 长耗时 RAG 任务改为异步
-curl -k https://localhost/api/ask \
-  -H "Authorization: Bearer <token>" \
-  -d '{"question":"复杂问题"}'
-# → 202 + taskId → RabbitMQ 队列 → FastAPI Worker 消费 → 结果回传
+# 3. Prometheus 指标端点可访问
+curl http://localhost:8080/actuator/prometheus
+# → 输出 http_server_requests_seconds_count、jvm_memory_used_bytes 等标准指标
 
-# 4. Kubernetes 集群中所有 Pod 正常运行
-kubectl get pods
-kubectl get svc
+# 4. 日志可全文搜索
+#    → 在 Kibana / Grafana Loki 中搜索 "JwtAuthFilter" 能看到鉴权日志
+#    → 搜索 "ERROR" 能看到所有错误，含完整堆栈
 
-# 5. 滚动更新时无服务中断
-kubectl rollout restart deployment/knowflow-gateway
-# → curl 持续访问，零 5xx
+# 5. 所有容器配置了内存/CPU 限制
+docker stats
+# → 各容器内存使用在限制范围内
+
+# 6. 数据持久化验证
+docker compose down && docker compose up -d
+# → PostgreSQL 用户数据、Redis 黑名单、知识库文档均未丢失
 ```
 
 ### 4.3 Phase 3 架构拓扑
+
+```text
+                     ┌───────────────────────────────────────┐
+                     │       Docker Compose (单机生产)         │
+                     │                                        │
+  互联网 ──────────▶ │  ┌─────────┐                           │
+                     │  │  Nginx  │ :443                      │
+                     │  └────┬────┘                           │
+                     │       │                                │
+                     │  ┌────▼────┐                           │
+                     │  │ Gateway │ :8080                     │
+                     │  │+Actuator│ ← 暴露 /actuator/prometheus│
+                     │  └────┬────┘                           │
+                     │       │                                │
+                     │  ┌────┼─────────────────┐              │
+                     │  │    │                 │              │
+                     │  ▼    ▼                 ▼              │
+                     │ ┌──────┐ ┌──────┐ ┌──────────┐        │
+                     │ │  PG  │ │Redis │ │Prometheus│        │
+                     │ │ :5432│ │:6379 │ │  :9090   │        │
+                     │ └──────┘ └──────┘ └────┬─────┘        │
+                     │                        │               │
+                     │                  ┌─────▼─────┐         │
+                     │                  │  Grafana  │ :3000   │
+                     │                  │ (仪表盘)   │         │
+                     │                  └───────────┘         │
+                     │       │                                │
+                     │  ┌────▼───┐                            │
+                     │  │ FastAPI│ :8000                      │
+                     │  └────────┘                            │
+                     │                                        │
+                     │  ┌──────────┐  ┌──────────────┐        │
+                     │  │ Loki     │  │ Promtail     │        │
+                     │  │ :3100    │  │ (日志采集)    │        │
+                     │  └──────────┘  └──────────────┘        │
+                     └───────────────────────────────────────┘
+```
+
+### 4.4 各组件角色详解
+
+#### 4.4.1 Spring Actuator + Micrometer — 指标暴露
+
+```text
+Actuator 是 Spring Boot 内置的可观测性模块，提供：
+  /actuator/health        → 依赖组件健康状态（DB、Redis、磁盘空间）
+  /actuator/prometheus    → Prometheus 格式的指标端点
+  /actuator/metrics       → JVM 指标、HTTP 请求指标详表
+
+Micrometer 是指标门面，兼容多种监控后端（Prometheus、Datadog、New Relic）。
+Gateway 无需修改业务代码，只需引入依赖 + 配置即可自动采集：
+
+自动采集的指标（无需手动埋点）：
+  http_server_requests_seconds_count   →  请求总数
+  http_server_requests_seconds_sum     →  请求总耗时
+  jvm_memory_used_bytes               →  JVM 堆内存使用
+  jvm_gc_pause_seconds                →  GC 停顿时间
+  spring_cloud_gateway_requests_*     →  Gateway 路由级别的请求统计
+
+关键配置变更（application.yml）：
+  management.endpoints.web.exposure.include: health,prometheus,metrics
+  management.metrics.export.prometheus.enabled: true
+```
+
+#### 4.4.2 Prometheus + Grafana — 采集与可视化
+
+```text
+Prometheus：定时拉取 Gateway 的 /actuator/prometheus 端点，存储时序数据。
+Grafana：连接 Prometheus 数据源，提供可视化仪表盘。
+
+Phase 3 交付：
+  - prometheus.yml：Prometheus 采集配置（定义要抓取哪些 target）
+  - grafana-dashboards/：预配置的仪表盘 JSON（JVM 概览 + Gateway QPS + RAG 延迟分布）
+  - 告警规则：P99 延迟 > 10s 持续 5 分钟 → Grafana Alert → 邮件/钉钉通知
+
+为什么 Prometheus 在 Phase 3 而不是 Phase 4？
+  - K8s 环境里 Prometheus 几乎是标配，单机先跑通采集逻辑，
+    上 K8s 时只需改 target 地址，零代码变更。
+```
+
+#### 4.4.3 Loki + Promtail — 日志聚合
+
+```text
+日志方案：Promtail 采集 Docker 容器的 stdout → Loki 存储 → Grafana 查询。
+
+  传统 ELK（Elasticsearch + Logstash + Kibana）：功能全但重，运维成本高
+  Loki + Promtail：轻量（Go 单二进制），和 Grafana 同一套 UI，适合中小规模
+
+链路（一条 ERROR 日志的旅行）：
+  Gateway 输出到 stdout
+    → Docker JSON File logging driver
+      → Promtail 监听容器日志文件
+        → Loki 索引存储（仅索引 label，不索引全文，省资源）
+          → Grafana Loki 面板：查询 {container="gateway"} |= "ERROR"
+
+关键：Gateway 日志格式改为 JSON（方便 Loki 结构化检索）
+  logging.pattern.console: '{"timestamp":"%d","level":"%p","logger":"%c","message":"%m"}%n'
+```
+
+#### 4.4.4 Docker Compose 生产化
+
+在 Phase 1/2 的 docker-compose.yml 基础上，Phase 3 做以下加固：
+
+```yaml
+# 各容器统一添加的资源限制与健康检查示例
+services:
+  gateway:
+    # ... 原有配置 ...
+    healthcheck:                          # Docker 级健康检查（compose v3.8+ 支持）
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:                              # 资源限制（仅 swarm 模式，用 v2 语法时放外面）
+      resources:
+        limits:
+          memory: "512m"
+          cpus: "1.0"
+    logging:                             # 日志轮转（防止磁盘写满）
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  fastapi:
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s                 # 启动宽限期（留给 ONNX 模型加载）
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          memory: "256m"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+```
+
+### 4.5 Phase 3 新增文件清单
+
+```text
+gateway/src/main/resources/
+└── application.yml                  # 更新：添加 management + logging JSON
+
+config/
+├── prometheus.yml                   # Prometheus 采集配置
+├── grafana-dashboards/
+│   ├── jvm-overview.json            # JVM 内存/GC/线程仪表盘
+│   └── gateway-api.json             # API QPS/延迟/错误率仪表盘
+└── loki-config.yml                  # Loki 配置（保留时间、存储路径）
+
+docker-compose.yml                   # 更新：加监控服务 + 资源限制 + 健康检查
+docker-compose.monitoring.yml        # 监控栈独立 compose（可选拆分）
+```
+
+### 4.6 Phase 3 关键概念速查
+
+| 概念 | 一句话解释 |
+|------|-----------|
+| **可观测性三支柱** | Metrics（指标）+ Logs（日志）+ Traces（链路追踪）。Phase 3 覆盖前两个；Traces 由 Phoenix 负责 |
+| **Actuator** | Spring Boot 内置探针，暴露 /actuator/health 和 /actuator/prometheus 等端点 |
+| **Micrometer** | 指标门面。业务代码只写 Micrometer API，切换 Prometheus→Datadog 不用改代码 |
+| **Prometheus** | 时序数据库，Pull 模式采集指标（主动去拉 /actuator/prometheus），K8s 事实标准 |
+| **Grafana** | 可视化平台。对接 Prometheus + Loki，一套 UI 看指标和日志 |
+| **Loki** | Grafana 出品的日志聚合。和 Prometheus 同样的 label 体系，轻量运维 |
+| **Promtail** | Loki 的日志采集代理。tail Docker 日志 → 推给 Loki |
+
+---
+
+## 5. Phase 4 — RabbitMQ 异步任务 + Kubernetes 集群
+
+### 5.1 目标
+
+在 Phase 3 已具备完整可观测性的基础上，引入消息队列解耦长耗时 RAG 任务，并最终部署到 Kubernetes 实现自动扩缩容、滚动更新和高可用。
+
+> **Phase 4 按需启动。** 如果 Phase 3 运行后，并发压力在可接受范围内，Phase 4 可以继续推迟。只有当真实出现以下信号时才推进：
+> - FastAPI 响应时间因并发而显著增长
+> - 需要多实例水平扩容
+> - 单机部署存在单点故障风险
+
+### 5.2 验证标准
+
+```bash
+# 1. RAG 任务改为异步
+curl -k https://localhost/api/ask \
+  -H "Authorization: Bearer <token>" \
+  -d '{"question":"复杂问题"}'
+# → 202 + taskId → RabbitMQ 队列 → FastAPI Worker 消费 → 结果回传 Redis
+
+# 2. Kubernetes 集群中所有 Pod 正常运行
+kubectl get pods -n knowflow
+kubectl get svc -n knowflow
+
+# 3. 滚动更新时无服务中断
+kubectl rollout restart deployment/knowflow-gateway -n knowflow
+# → curl 持续访问，零 5xx
+
+# 4. 扩缩容正常
+kubectl scale deployment/knowflow-fastapi --replicas=5 -n knowflow
+# → 新增 Pod 自动注册健康检查，快速接管流量
+```
+
+### 5.3 Phase 4 架构拓扑
 
 ```text
                      ┌─────────────────────────────┐
@@ -1110,74 +1348,27 @@ kubectl rollout restart deployment/knowflow-gateway
                      │  │    │             │        │
                      │  ▼    ▼             ▼        │
                      │ ┌──┐ ┌───┐    ┌────────┐    │
-                     │ │Na│ │Re │    │RabbitMQ│    │
-                     │ │cos│ │dis│    └───┬────┘    │
-                     │ └──┘ └───┘        │         │
-                     │               ┌───▼────┐    │
-                     │               │FastAPI │    │
-                     │               │ (×3)   │    │
-                     │               └────────┘    │
+                     │ │PG│ │Re │    │RabbitMQ│    │
+                     │ └──┘ └───┘    └───┬────┘    │
+                     │                   │         │
+                     │              ┌────▼────┐    │
+                     │              │ FastAPI │    │
+                     │              │ (×3)    │    │
+                     │              └─────────┘    │
                      └─────────────────────────────┘
 ```
 
-### 4.4 各组件角色详解
+### 5.4 各组件角色详解
 
-#### 4.4.1 Nacos — 服务注册 + 动态配置
-
-```text
-Nacos 解决两个问题：
-
-1. 服务发现
-   - FastAPI 启动时向 Nacos 注册：fastapi:8000
-   - Gateway 从 Nacos 订阅服务列表 → 自动发现 FastAPI 实例
-   - FastAPI 缩容/扩容/new IP → Gateway 自动感知，不需要改配置重启
-
-   等价于：
-     Phase 1-2: uri: http://fastapi:8000 (写死)
-     Phase 3:   uri: lb://knowflow-fastapi   (Nacos 动态发现)
-
-2. 动态配置
-   - 限流参数、JWT 有效期、日志级别 → 存 Nacos 配置中心
-   - 修改配置 → Nacos 推送变更通知 → Gateway 热更新（无需重启）
-   - 效果：凌晨调高限流阈值应对活动，2 秒生效
-```
-
-**注意：Python 服务注册 Nacos 的方案。** FastAPI 是 Python 进程，无法直接使用 Nacos Java SDK。两种方案：
-- **方案 A（推荐）：Nacos Sidecar** — 在 FastAPI Pod 中加一个轻量 Sidecar 容器，通过 HTTP API 代为注册
-- **方案 B：Python 脚本** — FastAPI 启动后调用 Nacos HTTP API 自行注册（`curl -X POST http://nacos:8848/nacos/v1/ns/instance`）
-
-Phase 3 实施时根据运维环境选择。Gateway 侧对两种方案无感知（都通过 Nacos Discovery 订阅）。
-
-**Key Changes in `application.yml` (Phase 3):**
-
-```yaml
-spring:
-  cloud:
-    nacos:
-      discovery:
-        server-addr: nacos:8848       # Nacos 服务地址
-        namespace: ${NACOS_NAMESPACE:dev}
-        group: knowflow
-    gateway:
-      routes:
-        - id: knowflow-api
-          uri: lb://knowflow-fastapi   # lb:// = 负载均衡 + 服务发现
-          predicates:
-            - Path=/api/ask/**
-    config:
-      import:
-        - optional:nacos:knowflow-gateway.yaml  # 动态配置源
-```
-
-#### 4.4.2 RabbitMQ — 异步任务队列
+#### 5.4.1 RabbitMQ — 异步任务队列
 
 ```text
 RabbitMQ 解决的场景：
 
-  Phase 2 问题：RAG 请求 → Gateway 等待 → FastAPI 处理（可能 30s+）
+  Phase 2/3 问题：RAG 请求 → Gateway 等待 → FastAPI 处理（可能 30s+）
   → 如果同时 10 个人问复杂问题，Gateway 线程池可能被耗尽
 
-  Phase 3 方案：
+  Phase 4 方案：
     请求 → Gateway 收到 → 发送消息到 RabbitMQ → 立即返回 202
     FastAPI Worker 从队列消费 → 执行 RAG → 结果存入 Redis
     前端 SSE 轮询 Redis 获取结果
@@ -1238,7 +1429,7 @@ public class RagTaskProducer {
 }
 ```
 
-#### 4.4.3 Kubernetes — 集群编排
+#### 5.4.2 Kubernetes — 集群编排
 
 ```text
 K8s 解决的问题：
@@ -1297,21 +1488,21 @@ spec:
             httpGet:
               path: /api/health
               port: 8000
-            initialDelaySeconds: 30    # 启动 30 秒后才开始检查
-            periodSeconds: 10          # 每 10 秒检查一次
+            initialDelaySeconds: 60    # 留足 ONNX 模型加载时间
+            periodSeconds: 10
           # 就绪探针：容器是否准备好接收流量
           readinessProbe:
             httpGet:
               path: /api/health
               port: 8000
-            initialDelaySeconds: 10
+            initialDelaySeconds: 30
             periodSeconds: 5
           resources:
             requests:
-              memory: "512Mi"          # 调度保证的最低资源
+              memory: "512Mi"
               cpu: "250m"
             limits:
-              memory: "2Gi"            # 硬上限
+              memory: "2Gi"
               cpu: "1000m"
 ---
 apiVersion: v1
@@ -1324,17 +1515,15 @@ spec:
   ports:
     - port: 8000
       targetPort: 8000
-  type: ClusterIP                      # 集群内部访问
+  type: ClusterIP
 ```
 
-### 4.5 Phase 3 新增文件清单
+### 5.5 Phase 4 新增文件清单
 
 ```text
 gateway/src/main/java/knowflow/gateway/
-├── messaging/
-│   └── RagTaskProducer.java          # RabbitMQ 消息生产者
-└── nacos/
-    └── NacosConfigListener.java      # 动态配置监听器
+└── messaging/
+    └── RagTaskProducer.java          # RabbitMQ 消息生产者
 
 k8s/                                   # Kubernetes 资源描述文件
 ├── namespace.yaml                     # knowflow 命名空间
@@ -1343,28 +1532,27 @@ k8s/                                   # Kubernetes 资源描述文件
 ├── fastapi-deployment.yaml            # FastAPI Deployment + Service
 ├── gateway-deployment.yaml            # Gateway Deployment + Service
 ├── nginx-deployment.yaml              # Nginx Deployment + Service
-├── ingres.yaml                        # Ingress 规则
+├── ingress.yaml                       # Ingress 规则（替代 docker-compose 的 Nginx 容器）
+├── postgres.yaml                      # PostgreSQL StatefulSet + PersistentVolume
 ├── redis.yaml                         # Redis StatefulSet
-├── rabbitmq.yaml                      # RabbitMQ StatefulSet
-└── nacos.yaml                         # Nacos StatefulSet
+└── rabbitmq.yaml                      # RabbitMQ StatefulSet
 ```
 
-### 4.6 Phase 3 关键概念速查
+### 5.6 Phase 4 关键概念速查
 
 | 概念 | 一句话解释 |
 |------|-----------|
-| **服务发现** | 服务启动时自动注册到 Nacos，调用方从 Nacos 获取可用实例列表，无需硬编码 IP:Port |
-| **动态配置** | 运行时修改 Nacos 中的配置值，订阅者（Gateway）在几秒内自动刷新，无需重启 |
 | **消息队列** | 生产者发消息到队列，消费者从队列取消息处理。两者解耦，独立扩缩容 |
 | **削峰填谷** | 瞬时高并发时消息积压在队列中，Worker 按自己的节奏取消费，不会被打爆 |
 | **Deployment** | K8s 资源，定义 Pod 模板 + 副本数。滚动更新时逐个替换 Pod，不中断服务 |
 | **Liveness Probe** | K8s 定期检查容器是否存活，如果不健康就重启 |
 | **Readiness Probe** | K8s 检查容器是否准备好接收流量，没准备好就不分配请求给它 |
-| **ConfigMap vs Secret** | ConfigMap 存普通配置（明文），Secret 存敏感数据（Base64 编码，配合 RBAC 权限控制访问） |
+| **ConfigMap vs Secret** | ConfigMap 存普通配置（明文），Secret 存敏感数据（Base64 编码，配合 RBAC 控制访问） |
+| **Ingress** | K8s 外部流量入口。Phase 4 中用 K8s Ingress 替代 docker-compose 中的 Nginx 容器 |
 
 ---
 
-## 5. 项目目录总览（Phase 3 完结后）
+## 6. 项目目录总览（Phase 4 完结后）
 
 ```text
 KnowFlow/
@@ -1380,27 +1568,32 @@ KnowFlow/
 │   └── src/main/
 │       ├── java/knowflow/gateway/
 │       │   ├── GatewayApplication.java
-│       │   ├── auth/                  # 认证模块
+│       │   ├── auth/                  # 认证模块 (Phase 2)
 │       │   │   ├── AuthController.java
 │       │   │   ├── AuthService.java
 │       │   │   ├── JwtUtil.java
 │       │   │   ├── UserEntity.java
 │       │   │   ├── UserRepository.java
 │       │   │   └── dto/...
-│       │   ├── filter/               # 过滤器
+│       │   ├── filter/                # 过滤器 (Phase 2)
 │       │   │   ├── JwtAuthFilter.java
 │       │   │   └── RateLimitKeyResolver.java
-│       │   ├── config/               # 配置类
+│       │   ├── config/                # 配置类 (Phase 2)
 │       │   │   ├── RedisConfig.java
 │       │   │   └── SecurityConfig.java
-│       │   ├── messaging/            # RabbitMQ（Phase 3）
-│       │   │   └── RagTaskProducer.java
-│       │   └── nacos/                # Nacos（Phase 3）
-│       │       └── NacosConfigListener.java
+│       │   └── messaging/             # RabbitMQ (Phase 4)
+│       │       └── RagTaskProducer.java
 │       └── resources/
 │           └── application.yml
 │
-├── k8s/                              # 【Kubernetes 资源】（Phase 3）
+├── config/                             # 监控栈配置 (Phase 3)
+│   ├── prometheus.yml
+│   ├── grafana-dashboards/
+│   │   ├── jvm-overview.json
+│   │   └── gateway-api.json
+│   └── loki-config.yml
+│
+├── k8s/                               # Kubernetes 资源 (Phase 4)
 │   ├── namespace.yaml
 │   ├── secrets.yaml
 │   ├── configmap.yaml
@@ -1408,66 +1601,75 @@ KnowFlow/
 │   ├── gateway-deployment.yaml
 │   ├── nginx-deployment.yaml
 │   ├── ingress.yaml
+│   ├── postgres.yaml
 │   ├── redis.yaml
-│   ├── rabbitmq.yaml
-│   └── nacos.yaml
+│   └── rabbitmq.yaml
 │
-├── docker-compose.yml                # 本地开发编排
-├── docker-compose.prod.yml           # 生产单机编排
-├── Dockerfile.python                 # Python 服务镜像
-├── nginx.conf                        # Nginx 配置
-└── certs/                            # SSL 证书
+├── docker-compose.yml                 # 开发编排
+├── docker-compose.monitoring.yml      # 监控栈独立 compose (Phase 3)
+├── Dockerfile.python                  # Python 服务镜像
+├── nginx.conf                         # Nginx 配置
+└── certs/                             # SSL 证书
 ```
 
 ---
 
-## 6. 中间件升迁路径
+## 7. 技术栈演进总览
 
-| 中间件 | Phase 2 (开发/单机) | Phase 3 (生产/集群) | 升迁方式 |
-|--------|-------------------|--------------------|---------|
-| **数据库** | H2 嵌入式 | PostgreSQL / MySQL | 改 `spring.datasource.url` + 驱动依赖 |
-| **Redis** | 单机 `redis:7-alpine` | Redis Cluster / Sentinel | K8s StatefulSet 或云服务 |
-| **RabbitMQ** | 无 | RabbitMQ Cluster | K8s StatefulSet 或云服务 |
-| **Nacos** | 无 | Nacos Cluster | K8s StatefulSet |
-| **SSL 证书** | OpenSSL 自签 | Let's Encrypt / 采购证书 | cert-manager (K8s) 或挂载 Secret |
-| **日志** | 本地文件 | ELK / Loki | `docker logging driver` 或 Sidecar 采集 |
-| **监控** | Actuator `/actuator/health` | Prometheus + Grafana | Micrometer 指标暴露 |
+| 中间件 | Phase 1 | Phase 2 | Phase 3 | Phase 4 |
+|--------|---------|---------|---------|---------|
+| **数据库** | 无 | PostgreSQL | PostgreSQL | PostgreSQL (+ StatefulSet) |
+| **用户存储** | 无 | PostgreSQL + BCrypt | PostgreSQL + BCrypt | PostgreSQL + BCrypt |
+| **Redis** | 无 | 单机 `redis:7-alpine` | 单机 + 资源限制 | Redis Cluster (K8s StatefulSet) |
+| **监控** | Docker logs | Docker logs | Prometheus + Grafana | 同上 (K8s 原生 ServiceMonitor) |
+| **日志** | 本地 stdout | 本地 stdout JSON | Loki + Promtail | 同上 (K8s DaemonSet) |
+| **消息队列** | 无 | 无 | 无 | RabbitMQ Cluster |
+| **编排** | Docker Compose | Docker Compose | Docker Compose (生产加固) | Kubernetes |
+| **SSL 证书** | OpenSSL 自签 | OpenSSL 自签 | Let's Encrypt | cert-manager (K8s) |
 
 ---
 
-## 7. 风险与注意事项
+## 8. 风险与注意事项
 
-### 7.1 SSE 透传
+### 8.1 SSE 透传
 
 **风险：** Nginx 或 Gateway 缓冲导致事件流延迟、卡死。
 **对策：**
 - Nginx: `proxy_buffering off; proxy_read_timeout 300s;`
 - Gateway: 对 SSE 路由使用 `DedupeResponseHeader` 过滤器跳过缓冲
 
-### 7.2 JWT 密钥泄露
+### 8.2 JWT 密钥泄露
 
 **风险：** 密钥泄露 → 攻击者可伪造任意用户 Token。
 **对策：**
 - 密钥仅通过 K8s Secret / 环境变量注入，绝不写入代码或 yml 文件
-- 定期轮换（Phase 3 后可利用 Nacos 动态配置 + JWT kid 机制）
+- 定期轮换密钥
 
-### 7.3 Redis 单点
+### 8.3 Redis 单点
 
 **风险：** Redis 宕机 → 限流失效 + 黑名单失效 + 刷新令牌失效。
 **对策：**
-- Phase 2 可接受（Gateway 降级为不校验限流/黑名单）
-- Phase 3 部署 Redis Cluster 或使用云服务 Redis
+- Phase 2/3 可接受（Gateway 降级为不校验限流/黑名单，用户需重新登录）
+- Phase 4 部署 Redis Cluster 或使用云服务 Redis
 
-### 7.4 Python 服务健康检查
+### 8.4 Python 服务健康检查
 
-**风险：** FastAPI 启动慢（加载 ONNX 模型） → K8s 过早分配流量 → 请求失败。
+**风险：** FastAPI 启动慢（加载 ONNX 模型） → 过早分配流量 → 请求失败。
 **对策：**
-- `livenessProbe.initialDelaySeconds` 设足够长（≥ 60s）
-- Python 侧提供轻量 `/api/health` 端点（模型加载完成后才返回 200）
+- Docker Compose: `healthcheck.start_period = 60s`
+- K8s: `livenessProbe.initialDelaySeconds ≥ 60s`
+- Python 侧提供 `/api/health` 端点（模型加载完成后才返回 200）
+
+### 8.5 监控与业务耦合
+
+**风险：** 监控栈（Prometheus/Grafana/Loki）和业务服务混在同一 docker-compose.yml → 监控挂掉可能影响业务感知。
+**对策：**
+- Phase 3 将监控栈拆分到独立 `docker-compose.monitoring.yml`
+- 业务 `docker-compose.yml` 只依赖 PostgreSQL + Redis
 
 ---
 
-## 8. 下一步
+## 9. 下一步
 
 1. 用户 Review 本文档
 2. 确认 Phase 1 优先启动
