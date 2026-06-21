@@ -1,0 +1,29 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: knowflow-gateway
+
+  cloud:
+    gateway:
+      routes:
+        - id: knowflow-api
+          uri: http://fastapi:8000
+          predicates:
+            - Path=/api/**
+          filters:
+            - StripPrefix=0
+
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: "*"
+            allowedMethods: [GET, POST, OPTIONS]
+            allowedHeaders: "*"
+            maxAge: 3600
+
+logging:
+  level:
+    org.springframework.cloud.gateway: DEBUG
+    reactor.netty.http.client: DEBUG
