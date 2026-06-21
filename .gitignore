@@ -22,3 +22,6 @@ test-results/
 knowledge_base/.index/
 iii.exe
 package.json
+
+# SSL 私钥
+certs/privkey.pem
