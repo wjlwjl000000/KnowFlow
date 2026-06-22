@@ -26,6 +26,9 @@ services:
     container_name: knowflow-gateway
     ports:
       - "8080:8080"
+    environment:
+      # Docker 容器间通信用服务名 fastapi，覆盖 application.yml 的 localhost 默认值
+      - FASTAPI_URI=http://fastapi:8000
     depends_on:
       - fastapi
     restart: unless-stopped

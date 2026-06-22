@@ -1,19 +1,25 @@
-FROM maven:3.9-eclipse-temurin-17-alpine AS builder
-
-WORKDIR /build
-COPY pom.xml .
-RUN mvn dependency:go-offline -B
-COPY src/ src/
-RUN mvn package -DskipTests -B
+# =========================================================================
+# KnowFlow Gateway 镜像（Phase 1 — 本地构建 jar，Docker 只复制）
+#
+# 构建此镜像前，先在本机用 Maven 打好 jar：
+#   cd gateway
+#   $env:JAVA_HOME = "E:\E\Environment\jdk\jdk17"
+#   mvn clean package -DskipTests
+#
+# 然后：
+#   docker build -t knowflow-gateway:latest -f Dockerfile.gateway .
+# =========================================================================
 
 FROM eclipse-temurin:17-jre-alpine
 
 WORKDIR /app
 
+# 非 root 用户（安全最佳实践）
 RUN addgroup -S gateway && adduser -S gateway -G gateway
 USER gateway
 
-COPY --from=builder /build/target/*.jar app.jar
+# 直接复制本机已构建好的 jar
+COPY target/*.jar app.jar
 
 EXPOSE 8080
 

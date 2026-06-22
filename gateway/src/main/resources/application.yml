@@ -9,7 +9,7 @@ spring:
     gateway:
       routes:
         - id: knowflow-api
-          uri: http://localhost:8000   # 本机直连；Docker 部署时改为 http://fastapi:8000
+          uri: ${FASTAPI_URI:http://localhost:8000}   # 默认本机；Docker 注入 FASTAPI_URI=http://fastapi:8000
           predicates:
             - Path=/api/**
           filters:
