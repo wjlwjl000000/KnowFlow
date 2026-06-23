@@ -13,7 +13,7 @@ dependencies = [
     "chromadb",
     "fastapi",
     "jieba",
-    "langchain-community",
+    "langchain-community>=0.2,<0.3",
     "langchain-openai",
     "llama-index-core",
     "llama-index-embeddings-openai",
