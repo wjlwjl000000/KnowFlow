@@ -2,6 +2,7 @@
 
 import warnings
 warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*")
+warnings.filterwarnings("ignore", category=FutureWarning, module="google.api_core")
 
 from pathlib import Path
 
