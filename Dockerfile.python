@@ -1,4 +1,13 @@
 # KnowFlow FastAPI 服务镜像
+#
+# 构建：
+#   docker build -t knowflow:latest -f Dockerfile.python .
+#
+# 运行（需挂载模型目录并通过 env-file 传入 API keys）：
+#   docker run -p 8000:8000 \
+#     -v E:/E/projects/models:/models \
+#     --env-file .env \
+#     knowflow:latest
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -15,8 +24,12 @@ RUN mkdir -p src \
     && pip uninstall onnxruntime-gpu -y \
     && pip install --no-cache-dir onnxruntime
 
-# 复制源码
+# 复制源码和 Docker 配置
 COPY src/ src/
+COPY configs/config.docker.yaml configs/
+
+# 使用 Docker 专用配置
+ENV CONFIG_PATH=configs/config.docker.yaml
 
 # 暴露端口
 EXPOSE 8000

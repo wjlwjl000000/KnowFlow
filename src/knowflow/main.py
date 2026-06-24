@@ -1,5 +1,6 @@
 """KnowFlow FastAPI application entry point."""
 
+import os
 import warnings
 warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*")
 warnings.filterwarnings("ignore", category=FutureWarning, module="google.api_core")
@@ -62,7 +63,8 @@ def create_app() -> FastAPI:
     # ------------------------------------------------------------------
     # Dependency assembly
     # ------------------------------------------------------------------
-    cfg = load_runtime_config("configs/config.yaml")
+    config_path = os.environ.get("CONFIG_PATH", "configs/config.yaml")
+    cfg = load_runtime_config(config_path)
     kb_root = Path(cfg.knowledge_base.root)
     persist_dir = kb_root / ".index"
 
