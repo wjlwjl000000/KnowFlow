@@ -5,19 +5,57 @@ spring:
   application:
     name: knowflow-gateway
 
+  # -----------------------------------------------------------------------
+  # Redis — 限流计数、JWT 黑名单、刷新令牌
+  # -----------------------------------------------------------------------
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: 6379
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 20
+          max-idle: 5
+          min-idle: 2
+
+  # -----------------------------------------------------------------------
+  # PostgreSQL — 用户表持久化
+  # -----------------------------------------------------------------------
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:postgres}:5432/knowflow
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USERNAME:knowflow}
+    password: ${DB_PASSWORD:change-me}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+
   cloud:
     gateway:
       httpclient:
         response-timeout: 300s
         connect-timeout: 5000
 
+      # /api/ask/** → FastAPI；/api/auth/** → Gateway 内嵌 WebFlux 直接处理
       routes:
         - id: knowflow-api
-          uri: ${FASTAPI_URI:http://localhost:8000}   # 默认本机；Docker 注入 FASTAPI_URI=http://fastapi:8000
+          uri: ${FASTAPI_URI:http://localhost:8000}
           predicates:
-            - Path=/api/**
+            - Path=/api/ask/**
           filters:
             - StripPrefix=0
+
+      # 令牌桶限流 — 对所有路由生效
+      default-filters:
+        - name: RequestRateLimiter
+          args:
+            redis-rate-limiter.replenishRate: 2
+            redis-rate-limiter.burstCapacity: 30
+            redis-rate-limiter.requestedTokens: 1
+            key-resolver: "#{@userOrIpKeyResolver}"
 
       globalcors:
         cors-configurations:
@@ -27,7 +65,18 @@ spring:
             allowedHeaders: "*"
             maxAge: 3600
 
+# -----------------------------------------------------------------------
+# JWT
+# -----------------------------------------------------------------------
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-me-to-a-random-string-at-least-32-characters}
+    access-token-expiration: 900000          # 15 分钟
+    refresh-token-expiration: 604800000      # 7 天
+
 logging:
   level:
-    org.springframework.cloud.gateway: DEBUG
-    reactor.netty.http.client: DEBUG
+    knowflow.gateway: DEBUG
+    org.springframework.security: INFO
+    org.springframework.cloud.gateway: INFO
+    reactor.netty.http.client: INFO
