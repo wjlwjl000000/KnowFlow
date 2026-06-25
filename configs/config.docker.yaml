@@ -38,7 +38,7 @@ reranker:
   enabled: true
   model_path: /models/model
 phoenix:
-  endpoint: http://localhost:6006
+  endpoint: http://host.docker.internal:6006
   project_name: knowflow-v1
 ragas:
   metrics: [faithfulness, answer_relevancy, context_precision, context_recall]

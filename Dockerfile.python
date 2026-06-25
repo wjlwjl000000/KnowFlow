@@ -8,25 +8,29 @@
 #     -v E:/E/projects/models:/models \
 #     --env-file .env \
 #     knowflow:latest
-FROM python:3.11-slim
+FROM python:3.10-slim
 
 WORKDIR /app
 
 # 安装系统依赖（chromadb 需要 C++ 运行时库）
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libstdc++6 \
+# apt 必须用国内镜像，deb.debian.org 在国内无法访问
+RUN sed -i 's@http://deb.debian.org@http://mirrors.aliyun.com@g' /etc/apt/sources.list.d/debian.sources \
+    && sed -i 's@http://security.debian.org@http://mirrors.aliyun.com/debian-security@g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
+ENV PYTHONUTF8=1
 
 # 复制并安装 Python 依赖（先建空 src/ 满足 setuptools src-layout）
+# pywin32 / pyreadline3 是 Windows 专用包，在 Linux 容器中移除
 COPY pyproject.toml requirements.txt .
 RUN mkdir -p src \
-    && pip install --no-cache-dir -r requirements.txt -e ".[test]" \
-    && pip uninstall onnxruntime-gpu -y \
-    && pip install --no-cache-dir onnxruntime
+    && sed -i '/pywin32/d; /pyreadline3/d; s/onnxruntime-gpu/onnxruntime/' requirements.txt \
+    && pip install --no-cache-dir -r requirements.txt -e ".[test]"
 
-# 复制源码和 Docker 配置
+# 复制源码和配置
 COPY src/ src/
-COPY configs/config.docker.yaml configs/
+COPY configs/ configs/
 
 # 使用 Docker 专用配置
 ENV CONFIG_PATH=configs/config.docker.yaml

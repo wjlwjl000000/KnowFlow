@@ -29,7 +29,7 @@ def _init_phoenix(cfg):
         from phoenix.otel import register
 
         tracer_provider = register(
-            endpoint="http://localhost:6006/v1/traces",
+            endpoint=cfg.phoenix.endpoint.rstrip("/") + "/v1/traces",
             project_name=cfg.phoenix.project_name,
             auto_instrument=False,
             protocol="http/protobuf",
