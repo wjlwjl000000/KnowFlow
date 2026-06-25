@@ -21,11 +21,47 @@ services:
     container_name: knowflow-gateway
     ports:
       - "8080:8080"
+    env_file:
+      - .env
     environment:
-      # Docker 容器间通信用服务名 fastapi，覆盖 application.yml 的 localhost 默认值
       - FASTAPI_URI=http://fastapi:8000
     depends_on:
       - fastapi
+      - postgres
+      - redis
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
+  # PostgreSQL — Phase 2：用户数据持久化
+  # -------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: knowflow-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-knowflow}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me}
+      POSTGRES_DB: knowflow
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
+  # Redis — Phase 2：限流计数器、JWT 黑名单、刷新令牌
+  # -------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: knowflow-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./data/redis:/data
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy allkeys-lru
     restart: unless-stopped
 
   nginx:
