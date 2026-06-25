@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     proxy: {
-      '/api': 'http://localhost:8000'
+      // 走 Gateway 保持与生产环境一致（含 SSE 流式转发）
+      '/api': 'http://localhost:8080'
     }
   },
   test: {
