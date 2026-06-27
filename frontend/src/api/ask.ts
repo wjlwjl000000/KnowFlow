@@ -104,15 +104,21 @@ export function streamEvents(
   void (async () => {
     try {
       const token = getAccessToken()
-      const headers: Record<string, string> = {}
+      const headers: Record<string, string> = {
+        'Accept': 'text/event-stream',
+      }
       if (token) headers['Authorization'] = `Bearer ${token}`
 
+      console.log('[SSE] opening stream for', requestId)
       const response = await fetch(`/api/ask/${requestId}/events`, {
         signal: controller.signal,
         headers,
       })
 
+      console.log('[SSE] response:', response.status, response.headers.get('content-type'))
+
       if (!response.ok) {
+        console.log('[SSE] non-ok response, firing onError')
         handlers.onError?.({
           request_id: requestId,
           request_status: 'failed',
@@ -125,13 +131,19 @@ export function streamEvents(
       }
 
       const reader = response.body?.getReader()
-      if (!reader) return
+      if (!reader) {
+        console.log('[SSE] response.body is null — cannot read stream')
+        return
+      }
+      console.log('[SSE] reader obtained, starting read loop')
 
       const decoder = new TextDecoder()
       let buffer = ''
+      let currentEvent = ''
 
       while (true) {
         const { done, value } = await reader.read()
+        console.log('[SSE] chunk read:', done, value ? value.length : 0, 'bytes')
         if (done) break
 
         buffer += decoder.decode(value, { stream: true })
@@ -141,13 +153,13 @@ export function streamEvents(
         // Keep the last (potentially incomplete) line in the buffer
         buffer = lines.pop() ?? ''
 
-        let currentEvent = ''
         for (const line of lines) {
           if (line.startsWith('event: ')) {
             currentEvent = line.slice(7).trim()
           } else if (line.startsWith('data: ')) {
             try {
               const data: unknown = JSON.parse(line.slice(6))
+              console.log('[SSE] event:', currentEvent, '| keys:', Object.keys(data as object).join(','), '| status:', (data as any).request_status)
               switch (currentEvent) {
                 case 'status':
                   handlers.onStatus?.(data as StatusEvent)
@@ -156,6 +168,7 @@ export function streamEvents(
                   handlers.onTrace?.(data as TraceEvent)
                   break
                 case 'result':
+                  console.log('[SSE] calling onResult with answer length:', (data as any).answer?.length)
                   handlers.onResult?.(data as ResultEvent)
                   break
                 case 'error':
