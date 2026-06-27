@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref, onUnmounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import QuestionComposer from './components/QuestionComposer.vue'
 import RequestStatus from './components/RequestStatus.vue'
 import AnswerPanel from './components/AnswerPanel.vue'
 import CitationList from './components/CitationList.vue'
+import LoginForm from './components/LoginForm.vue'
 import { postAsk, streamEvents } from './api/ask'
+import { isAuthenticated, logout as doLogout } from './api/auth'
 import type { Citation, ResultEvent } from './api/ask'
 
 const question = ref('')
@@ -19,7 +21,24 @@ const latencyMs = ref(0)
 const traceUrl = ref<string | null>(null)
 const errorMessage = ref<string | null>(null)
 
+const authenticated = ref(false)
+
 let abortController: AbortController | null = null
+
+onMounted(() => {
+  authenticated.value = isAuthenticated()
+})
+
+function onAuthenticated() {
+  authenticated.value = true
+}
+
+async function onLogout() {
+  abortController?.abort()
+  await doLogout()
+  authenticated.value = false
+  resetState()
+}
 
 const isRunning = () => requestStatus.value === 'running'
 
@@ -46,9 +65,7 @@ async function handleSubmit(q: string) {
     requestId.value = resp.request_id
     requestStatus.value = resp.request_status
 
-    // Abort any previous stream
     abortController?.abort()
-
     abortController = streamEvents(resp.request_id, {
       onStatus(e) {
         requestStatus.value = e.request_status
@@ -72,20 +89,24 @@ async function handleSubmit(q: string) {
       },
     })
   } catch (err: unknown) {
-    requestStatus.value = 'failed'
-    errorMessage.value = err instanceof Error ? err.message : '请求提交失败'
+    const msg = err instanceof Error ? err.message : '请求提交失败'
+    if (msg === 'auth_error') {
+      authenticated.value = false
+    } else {
+      requestStatus.value = 'failed'
+      errorMessage.value = msg
+    }
   }
 }
-
-onUnmounted(() => {
-  abortController?.abort()
-})
 </script>
 
 <template>
-  <div class="app-container">
+  <LoginForm v-if="!authenticated" @authenticated="onAuthenticated" />
+
+  <div v-else class="app-container">
     <header class="top-bar">
       <h1 class="app-title">KnowFlow Ask</h1>
+      <button class="logout-btn" @click="onLogout">登出</button>
     </header>
 
     <main class="main-content">
@@ -108,7 +129,6 @@ onUnmounted(() => {
         :latency-ms="latencyMs"
       />
 
-      <!-- Show error as answer panel when failed -->
       <div
         v-else-if="requestStatus === 'failed' && errorMessage"
         class="error-panel"
@@ -129,3 +149,54 @@ onUnmounted(() => {
     </main>
   </div>
 </template>
+
+<style scoped>
+.app-container {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+.top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+}
+.app-title {
+  font-size: 1.2rem;
+  margin: 0;
+}
+.logout-btn {
+  padding: 0.3rem 0.8rem;
+  background: #f0f0f0;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.logout-btn:hover {
+  background: #e0e0e0;
+}
+.main-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.error-panel {
+  background: #fff0f0;
+  border: 1px solid #fcc;
+  border-radius: 6px;
+  padding: 1rem;
+}
+.error-message {
+  color: #c00;
+  margin: 0;
+}
+.trace-link-container {
+  text-align: center;
+}
+.trace-link {
+  color: #4a90d9;
+  font-size: 0.9rem;
+}
+</style>

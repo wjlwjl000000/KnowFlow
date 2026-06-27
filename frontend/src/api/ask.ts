@@ -1,5 +1,7 @@
 /** Ask API client — POST /api/ask and SSE event streaming. */
 
+import { clearTokens, getAccessToken, tryRefresh } from './auth'
+
 export interface AskResponse {
   request_id: string
   request_status: string
@@ -49,13 +51,40 @@ export interface EventHandlers {
   onError?: (e: ErrorEvent) => void
 }
 
+/** 构建带 Authorization 的请求头 */
+function authHeaders(): Record<string, string> {
+  const token = getAccessToken()
+  return token
+    ? { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' }
+}
+
+/**
+ * 401 处理：尝试 refresh → 成功则重试，失败则清除 token 并抛 auth_error。
+ * 调用方捕获后应回到登录状态。
+ */
+async function handle401(fn: () => Promise<Response>): Promise<Response> {
+  const resp = await fn()
+  if (resp.status !== 401) return resp
+
+  const refreshed = await tryRefresh()
+  if (!refreshed) {
+    clearTokens()
+    throw new Error('auth_error')
+  }
+  // 重试一次
+  return fn()
+}
+
 /** Submit a question and get back a request_id. */
 export async function postAsk(question: string): Promise<AskResponse> {
-  const resp = await fetch('/api/ask', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
-  })
+  const resp = await handle401(() =>
+    fetch('/api/ask', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ question }),
+    })
+  )
   if (!resp.ok) {
     throw new Error(`Ask API error: ${resp.status}`)
   }
@@ -74,8 +103,13 @@ export function streamEvents(
 
   void (async () => {
     try {
+      const token = getAccessToken()
+      const headers: Record<string, string> = {}
+      if (token) headers['Authorization'] = `Bearer ${token}`
+
       const response = await fetch(`/api/ask/${requestId}/events`, {
         signal: controller.signal,
+        headers,
       })
 
       if (!response.ok) {
