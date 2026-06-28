@@ -16,6 +16,10 @@ WORKDIR /app
 
 # 非 root 用户（安全最佳实践）
 RUN addgroup -S gateway && adduser -S gateway -G gateway
+
+# 健康检查依赖
+RUN apk add --no-cache curl
+
 USER gateway
 
 # 直接复制本机已构建好的 jar
