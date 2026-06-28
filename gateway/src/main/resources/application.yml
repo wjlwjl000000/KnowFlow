@@ -80,3 +80,21 @@ logging:
     org.springframework.security: INFO
     org.springframework.cloud.gateway: INFO
     reactor.netty.http.client: INFO
+
+# -----------------------------------------------------------------------
+# Actuator — 健康检查 + Prometheus 指标（独立管理端口，不对外暴露）
+# -----------------------------------------------------------------------
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+  endpoint:
+    health:
+      show-details: always
