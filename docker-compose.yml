@@ -1,5 +1,8 @@
 services:
 
+  # ===================================================================
+  # FastAPI — Python RAG 服务，零改动
+  # ===================================================================
   fastapi:
     build:
       context: .
@@ -12,8 +15,22 @@ services:
     volumes:
       - ./knowledge_base:/app/knowledge_base
       - E:/E/projects/models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
+  # ===================================================================
+  # Gateway — Spring Cloud Gateway
+  # ===================================================================
   gateway:
     build:
       context: ./gateway
@@ -21,18 +38,37 @@ services:
     container_name: knowflow-gateway
     ports:
       - "8080:8080"
+      # 注意：管理端口 8081 不映射到宿主机，仅 Docker 内部网络可访问
     env_file:
       - .env
     environment:
       - FASTAPI_URI=http://fastapi:8000
     depends_on:
-      - fastapi
-      - postgres
-      - redis
+      fastapi:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8081/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
     restart: unless-stopped
 
   # -------------------------------------------------------------------
-  # PostgreSQL — Phase 2：用户数据持久化
+  # PostgreSQL — 用户数据持久化
   # -------------------------------------------------------------------
   postgres:
     image: postgres:16-alpine
@@ -45,10 +81,20 @@ services:
       POSTGRES_DB: knowflow
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${DB_USERNAME:-knowflow}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
   # -------------------------------------------------------------------
-  # Redis — Phase 2：限流计数器、JWT 黑名单、刷新令牌
+  # Redis — 限流计数器、JWT 黑名单、刷新令牌
   # -------------------------------------------------------------------
   redis:
     image: redis:7-alpine
@@ -62,10 +108,23 @@ services:
       --appendonly yes
       --maxmemory 128mb
       --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
+  # -------------------------------------------------------------------
+  # Nginx — TLS 终止 + 前端静态资源 + 反向代理
+  # -------------------------------------------------------------------
   nginx:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: knowflow-nginx
     ports:
       - "443:443"
@@ -75,5 +134,124 @@ services:
       - ./frontend/dist:/usr/share/nginx/html:ro
       - ./certs:/etc/nginx/certs:ro
     depends_on:
-      - gateway
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+
+  # ===================================================================
+  # Prometheus — Phase 3：指标采集（monitoring profile）
+  # ===================================================================
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    container_name: knowflow-prometheus
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/prometheus-alerts.yml:/etc/prometheus/prometheus-alerts.yml:ro
+      - ./data/prometheus:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=15d'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
+    restart: unless-stopped
+
+  # ===================================================================
+  # Grafana — Phase 3：指标可视化（monitoring profile）
+  # ===================================================================
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: knowflow-grafana
+    profiles: ["monitoring"]
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/provisioning/dashboards/knowflow-api.json
+    volumes:
+      - ./data/grafana:/var/lib/grafana
+      - ./config/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./config/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    restart: unless-stopped
+
+  # ===================================================================
+  # Loki — Phase 3：日志聚合存储（monitoring profile）
+  # ===================================================================
+  loki:
+    image: grafana/loki:3.3.0
+    container_name: knowflow-loki
+    profiles: ["monitoring"]
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./config/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - ./data/loki:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:3100/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    restart: unless-stopped
+
+  # ===================================================================
+  # Alloy — Phase 3：日志采集代理（monitoring profile，替代 Promtail）
+  # ===================================================================
+  alloy:
+    image: grafana/alloy:v1.5.0
+    container_name: knowflow-alloy
+    profiles: ["monitoring"]
+    volumes:
+      - ./config/alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:12345/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
