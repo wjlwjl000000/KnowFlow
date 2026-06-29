@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: 'KnowFlow'
+    orgId: 1
+    folder: 'KnowFlow'
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

@@ -1,8 +1,22 @@
 import argparse
 import asyncio
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+# Workaround for OMP: Error #15 on Windows — libiomp5md.dll conflict between
+# PyTorch and scikit-learn / other OpenMP-linked libraries loaded by ragas.
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+# Avoid import-time network calls to HuggingFace Hub (common issue in China).
+# Set these before any library that may pull from HF at import time (datasets,
+# transformers, sentence-transformers, ragas, etc.).
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+os.environ.setdefault("HF_DATASETS_OFFLINE", "1")
+# Fallback: use HF mirror if the library rejects offline mode entirely.
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
 from dotenv import load_dotenv
 
@@ -34,7 +48,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--output",
-        default="knowledge_base/ragas_dataset.csv",
+        default="knowledge_base/ragas_datasets_mvp.csv",
         help="CSV path for the generated test dataset.",
     )
     parser.add_argument(
@@ -45,7 +59,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--testset-size",
         type=int,
-        default=50,
+        default=80,
         help="Number of test samples to generate.",
     )
     parser.add_argument(
@@ -127,9 +141,9 @@ def v1_persona_specs() -> list[dict[str, str]]:
 
 def v1_query_distribution_weights() -> dict[str, float]:
     return {
-        "SingleHopSpecificQuerySynthesizer": 0.6,
-        "MultiHopSpecificQuerySynthesizer": 0.3,
-        "MultiHopAbstractQuerySynthesizer": 0.1,
+        "SingleHopSpecificQuerySynthesizer": 0.75,
+        "MultiHopSpecificQuerySynthesizer": 0.25,
+        # "MultiHopAbstractQuerySynthesizer": 0.00,  # 待文档丰富后调回 0.07
     }
 
 
@@ -169,6 +183,7 @@ def resolve_model_config(prefix: str, model_env: str | None, api_key_env: str | 
 
 
 def load_markdown_documents(docs_dir: str):
+    """Load raw Markdown documents as langchain_core Documents."""
     try:
         from langchain_core.documents import Document
     except ImportError as exc:
@@ -191,6 +206,140 @@ def load_markdown_documents(docs_dir: str):
         raise RuntimeError(f"No Markdown documents found in: {root}")
 
     return documents
+
+
+# ---------------------------------------------------------------------------
+# Production chunking strategy (mirrors IndexingService._build_document_nodes
+# + _postprocess_nodes from src/knowflow/indexing/service.py)
+# ---------------------------------------------------------------------------
+
+# Same regexes as production
+_YAML_FRONTMATTER_RE = re.compile(r"^---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HEADING_RE = re.compile(r"^#{1,6}\s")
+
+
+def _strip_frontmatter(text: str) -> str:
+    """Remove the leading YAML frontmatter block (``---...---``)."""
+    return _YAML_FRONTMATTER_RE.sub("", text, count=1)
+
+
+def _strip_html_comments(text: str) -> str:
+    """Remove HTML comment blocks (``<!-- ... -->``)."""
+    return _HTML_COMMENT_RE.sub("", text).strip()
+
+
+def _content_without_heading(text: str) -> str:
+    """Return *text* with the first line (heading) removed."""
+    lines = text.split("\n", 1)
+    if lines and _HEADING_RE.match(lines[0]):
+        return lines[1].lstrip("\n") if len(lines) > 1 else ""
+    return text
+
+
+def _extract_heading(text: str) -> str:
+    """Extract the first-line heading text from *text*, stripping ``#`` markers."""
+    first_line = text.split("\n", 1)[0].strip()
+    if _HEADING_RE.match(first_line):
+        return re.sub(r"^#{1,6}\s+", "", first_line)
+    return ""
+
+
+def chunk_documents_with_production_strategy(
+    documents: list,
+    *,
+    chunk_size: int = 1024,
+    overlap: int = 80,
+    header_path_sep: str = " > ",
+) -> list:
+    """
+    Chunk documents using the exact same pipeline as the production indexing service:
+
+    1. Strip YAML frontmatter + HTML comments
+    2. ``MarkdownNodeParser`` splits by heading structure (#, ##, ###)
+    3. Filter shell nodes (body content < 30 chars after removing heading)
+    4. Split oversized nodes (len > chunk_size) with ``SentenceSplitter``
+    5. Compute header_path breadcrumb metadata
+
+    Returns a flat list of ``langchain_core.documents.Document``, each
+    representing one production chunk.
+    """
+    try:
+        from langchain_core.documents import Document as LCDocument
+        from llama_index.core.node_parser import MarkdownNodeParser, SentenceSplitter
+    except ImportError as exc:
+        raise RuntimeError(f"Missing dependency for production chunking: {exc}") from exc
+
+    # --- Step 0: Clean document text (same as production) ---
+    for doc in documents:
+        cleaned = _strip_html_comments(_strip_frontmatter(doc.page_content))
+        doc.page_content = cleaned
+
+    # --- Step 1: MarkdownNodeParser (header_path_separator="/" as in CLI) ---
+    # Convert langchain Documents → llama_index Documents
+    from llama_index.core.schema import Document as LIDocument
+    li_docs = [
+        LIDocument(text=doc.page_content, metadata=dict(doc.metadata))
+        for doc in documents
+        if doc.page_content.strip()
+    ]
+    if not li_docs:
+        return []
+
+    md_parser = MarkdownNodeParser(header_path_separator="/")
+    nodes = md_parser.get_nodes_from_documents(li_docs)
+
+    # --- Step 2: Post-process identical to _postprocess_nodes ---
+    # 2a. Filter shell nodes (body < 30 chars)
+    filtered: list = []
+    for node in nodes:
+        body = _content_without_heading(node.get_content())
+        if len(body.strip()) >= 30:
+            filtered.append(node)
+
+    if not filtered:
+        return []
+
+    # 2b. Split oversized nodes
+    splitter = SentenceSplitter(chunk_size=chunk_size, chunk_overlap=overlap)
+    result: list = []
+    for node in filtered:
+        if len(node.get_content()) > chunk_size:
+            sub_doc = LIDocument(text=node.get_content(), metadata=node.metadata)
+            sub_nodes = splitter.get_nodes_from_documents([sub_doc])
+            for sn in sub_nodes:
+                sn.metadata.update(node.metadata)
+            result.extend(sub_nodes)
+        else:
+            result.append(node)
+
+    # 2c. Compute header_path breadcrumb
+    for node in result:
+        content = node.get_content()
+        heading = _extract_heading(content)
+        raw_header_path = node.metadata.get("header_path", "")
+
+        path_parts: list[str] = []
+        if raw_header_path and raw_header_path != "/":
+            path_parts = [p for p in raw_header_path.strip("/").split("/") if p]
+        if heading and (not path_parts or heading != path_parts[-1]):
+            path_parts.append(heading)
+
+        node.metadata["header_path"] = (
+            header_path_sep.join(path_parts) if path_parts else ""
+        )
+
+    # --- Step 3: Convert back to langchain Documents ---
+    chunk_docs = []
+    for node in result:
+        chunk_docs.append(
+            LCDocument(
+                page_content=node.get_content(),
+                metadata=dict(node.metadata),
+            )
+        )
+
+    return chunk_docs
 
 
 def test_category_from_synthesizer(synthesizer_name: str) -> str:
@@ -226,21 +375,38 @@ async def _adapt_query_distribution_prompts(query_distribution, llm, language: s
 
 def adapt_query_distribution_prompts(query_distribution, llm, language: str = "chinese"):
     log_progress(f"adapting Ragas synthesizer prompts to {language}")
-    asyncio.run(_adapt_query_distribution_prompts(query_distribution, llm=llm, language=language))
-    log_progress(f"adapted Ragas synthesizer prompts to {language}")
+    try:
+        asyncio.run(_adapt_query_distribution_prompts(query_distribution, llm=llm, language=language))
+        log_progress(f"adapted Ragas synthesizer prompts to {language}")
+    except Exception as exc:
+        log_progress(f"WARNING: prompt adaptation failed ({exc}). "
+                      f"Prompts will remain in English; personas still enforce Chinese output.")
     return query_distribution
 
 
 def import_generation_dependencies():
-    log_progress("importing langchain_openai")
+    # CRITICAL: ragas must be imported BEFORE langchain_openai.
+    # In the conda `langchain` environment, importing langchain_openai first
+    # (which pulls in tiktoken's native Rust extension) then importing ragas
+    # (which pulls in PyTorch) causes a Windows DLL conflict → exit code 5
+    # (ERROR_ACCESS_DENIED).  Reversing the order avoids the conflict entirely.
+
+    # Phase 1: import ragas and its submodules first.
+    log_progress("importing ragas (top-level)")
     try:
-        from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+        import ragas  # noqa: F811
     except BaseException as exc:
-        log_progress(f"failed while importing langchain_openai: {exc!r}")
-        raise RuntimeError(
-            "Failed to import langchain_openai. Check the installed langchain-openai package and its dependencies."
-        ) from exc
-    log_progress("imported langchain_openai")
+        log_progress(f"failed while importing ragas: {exc!r}")
+        raise
+    log_progress("imported ragas (top-level)")
+
+    log_progress("importing ragas.testset")
+    try:
+        import ragas.testset  # noqa: F401
+    except BaseException as exc:
+        log_progress(f"failed while importing ragas.testset: {exc!r}")
+        raise
+    log_progress("imported ragas.testset")
 
     log_progress("importing ragas.testset.TestsetGenerator")
     try:
@@ -262,6 +428,18 @@ def import_generation_dependencies():
         log_progress("imported ragas.testset.synthesizers.generate.TestsetGenerator")
     else:
         log_progress("imported ragas.testset.TestsetGenerator")
+
+    # Phase 2: import langchain_openai after ragas is fully loaded.
+    log_progress("importing langchain_openai")
+    try:
+        from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+    except BaseException as exc:
+        log_progress(f"failed while importing langchain_openai: {exc!r}")
+        raise RuntimeError(
+            "Failed to import langchain_openai. Check the installed langchain-openai package and its dependencies."
+        ) from exc
+    log_progress("imported langchain_openai")
+
     return ChatOpenAI, OpenAIEmbeddings, TestsetGenerator
 
 
@@ -284,46 +462,26 @@ def create_v1_query_distribution(llm):
     except ImportError as exc:
         raise RuntimeError("Missing dependency: ragas") from exc
 
+    # SingleHopSpecificQuerySynthesizer 默认使用 property_name="entities"，
+    # 但 NERExtractor 对流程/规则类文本提取率低（~55% 节点命中）。
+    # ThemesExtractor 覆盖 100% 节点，改为使用 themes 作为 single_hop 的
+    # scenario 生成依据，避免因 entity 缺失导致 scenario 数量不足。
+    from dataclasses import dataclass
+
+    @dataclass
+    class ThemesSingleHopSynthesizer(SingleHopSpecificQuerySynthesizer):
+        property_name: str = "themes"
+
+    # MultiHopAbstractQuerySynthesizer 依赖知识图谱中存在足够的间接关系簇（indirect clusters）。
+    # 当 documents 数量少、文档间交叉引用不丰富时，ragas 会抛 ValueError:
+    #   "No relationships match the provided condition. Cannot form clusters."
+    # 可将其权重调为 0.0 以跳过该合成器，同时保留代码结构便于后续恢复。
     query_distribution = [
-        (SingleHopSpecificQuerySynthesizer(llm=llm), 0.75),
-        (MultiHopSpecificQuerySynthesizer(llm=llm), 0.18),
-        (MultiHopAbstractQuerySynthesizer(llm=llm), 0.07),
+        (ThemesSingleHopSynthesizer(llm=llm), 0.75),
+        (MultiHopSpecificQuerySynthesizer(llm=llm), 0.25),
+        # (MultiHopAbstractQuerySynthesizer(llm=llm), 0.00),  # 待文档丰富后调回 0.07
     ]
     return adapt_query_distribution_prompts(query_distribution, llm=llm, language="simplified chinese")
-
-
-def build_knowledge_graph(documents, llm, embedding_model, raw_kg_output: str):
-    try:
-        from ragas.testset.graph import KnowledgeGraph, Node, NodeType
-        from ragas.testset.transforms import apply_transforms, default_transforms
-    except ImportError as exc:
-        raise RuntimeError("Missing dependency: ragas") from exc
-
-    nodes = [
-        Node(
-            type=NodeType.DOCUMENT,
-            properties={
-                "page_content": document.page_content,
-                "document_metadata": document.metadata,
-            },
-        )
-        for document in documents
-    ]
-    knowledge_graph = KnowledgeGraph(nodes=nodes)
-    raw_kg_path = Path(raw_kg_output)
-    raw_kg_path.parent.mkdir(parents=True, exist_ok=True)
-    knowledge_graph.save(raw_kg_path)
-    log_progress(f"saved raw knowledge graph to {raw_kg_path}")
-
-    log_progress("applying Ragas transforms; this can take several minutes")
-    transforms = default_transforms(
-        documents=list(documents),
-        llm=llm,
-        embedding_model=embedding_model,
-    )
-    apply_transforms(knowledge_graph, transforms)
-    log_progress("finished applying Ragas transforms")
-    return knowledge_graph
 
 
 def build_testset(
@@ -334,12 +492,33 @@ def build_testset(
     kg_output: str,
     raw_kg_output: str,
 ):
+    """
+    Build a Ragas testset using the PRODUCTION chunking strategy.
+
+    Pipeline:
+    1. Load .md documents from *docs_dir*
+    2. Initialize LLM + embedding clients
+    3. Build KnowledgeGraph with DOCUMENT→CHUNK parent-child topology
+       (DOCUMENT nodes = full source files; CHUNK nodes = production chunks)
+    4. Apply ``default_transforms_for_prechunked`` (skips Ragas internal splitting)
+    5. Generate test samples with personas and query distribution
+    """
     ChatOpenAI, OpenAIEmbeddings, TestsetGenerator = import_generation_dependencies()
 
+    # Also import what we need for the pre-chunked KG pipeline
+    try:
+        from ragas.testset.graph import KnowledgeGraph, Node, NodeType, Relationship
+        from ragas.testset.transforms import default_transforms_for_prechunked, apply_transforms
+        from ragas.testset.synthesizers.generate import RunConfig
+    except ImportError as exc:
+        raise RuntimeError(f"Missing ragas submodules: {exc}") from exc
+
+    # ---- Step 1: Load documents ----
     log_progress(f"loading Markdown documents from {docs_dir}")
     documents = load_markdown_documents(docs_dir)
     log_progress(f"loaded {len(documents)} Markdown documents")
 
+    # ---- Step 2: Initialize LLM and embedding clients (before KG building) ----
     log_progress("initializing LLM and embedding clients")
     llm = ChatOpenAI(
         model=llm_config.model,
@@ -356,24 +535,181 @@ def build_testset(
     )
 
     generator = TestsetGenerator.from_langchain(llm=llm, embedding_model=embeddings)
-    log_progress("building Ragas knowledge graph")
-    knowledge_graph = build_knowledge_graph(
-        documents=documents,
-        llm=generator.llm,
-        embedding_model=generator.embedding_model,
-        raw_kg_output=raw_kg_output,
+
+    # ---- Step 3: Build KnowledgeGraph matching Ragas internal structure ----
+    # Ragas default_transforms creates: DOCUMENT nodes → (HeadlineSplitter) → CHUNK nodes.
+    # CustomNodeFilter reads "summary" from the parent DOCUMENT node for each CHUNK.
+    # We replicate the same graph topology, substituting our production chunks for
+    # Ragas' internal headlines-based chunks.
+    log_progress("building KnowledgeGraph with DOCUMENT→CHUNK parent-child relationships")
+
+    all_nodes: list = []
+    all_relationships: list = []
+    total_chunks = 0
+
+    for doc_i, doc in enumerate(documents):
+        full_text = _strip_html_comments(_strip_frontmatter(doc.page_content)).strip()
+        if not full_text:
+            continue
+
+        # Create DOCUMENT parent node (same as what Ragas would create internally)
+        doc_node = Node(
+            type=NodeType.DOCUMENT,
+            properties={
+                "page_content": full_text,
+                "document_metadata": dict(doc.metadata),
+            },
+        )
+        all_nodes.append(doc_node)
+
+        # Chunk THIS document with production strategy
+        doc_chunks = chunk_documents_with_production_strategy(
+            [doc],
+            chunk_size=1024,
+            overlap=80,
+            header_path_sep=" > ",
+        )
+
+        # Create CHUNK child nodes linked to this DOCUMENT parent
+        chunk_nodes_for_doc = []
+        for chunk in doc_chunks:
+            if not chunk.page_content or not chunk.page_content.strip():
+                continue
+            chunk_node = Node(
+                type=NodeType.CHUNK,
+                properties={
+                    "page_content": chunk.page_content,
+                    "document_metadata": chunk.metadata,
+                },
+            )
+            all_nodes.append(chunk_node)
+            chunk_nodes_for_doc.append(chunk_node)
+
+            # child relationship: DOCUMENT → CHUNK
+            all_relationships.append(
+                Relationship(type="child", source=doc_node, target=chunk_node)
+            )
+
+        # next relationship: sequential ordering within document
+        for i in range(len(chunk_nodes_for_doc) - 1):
+            all_relationships.append(
+                Relationship(
+                    type="next",
+                    source=chunk_nodes_for_doc[i],
+                    target=chunk_nodes_for_doc[i + 1],
+                )
+            )
+
+        total_chunks += len(chunk_nodes_for_doc)
+        doc_title = doc.metadata.get("source", doc_i)
+        log_progress(f"  doc[{doc_i}]: '{Path(doc_title).stem}' → {len(chunk_nodes_for_doc)} chunks")
+
+    log_progress(f"built KG with {len(all_nodes)} nodes ({len(documents)} DOCUMENT + {total_chunks} CHUNK) and {len(all_relationships)} relationships")
+    knowledge_graph = KnowledgeGraph(nodes=all_nodes, relationships=all_relationships)
+
+    # Save raw KG snapshot
+    raw_kg_path = Path(raw_kg_output)
+    raw_kg_path.parent.mkdir(parents=True, exist_ok=True)
+    knowledge_graph.save(raw_kg_path)
+    log_progress(f"saved raw knowledge graph to {raw_kg_path}")
+
+    # ---- Step 5: Apply transforms with correct DOCUMENT/CHUNK topology ----
+    # We split into two phases because:
+    # 1. SummaryExtractor runs on DOCUMENT nodes → stores summary on DOCUMENT
+    # 2. We propagate summary from DOCUMENT → each child CHUNK
+    # 3. Remaining transforms (filter, embedding, themes, NER, similarity) run on CHUNKs
+    log_progress("applying transforms (custom — SummaryExtractor on DOCUMENT, rest on CHUNK)")
+    try:
+        from ragas.testset.transforms import (
+            SummaryExtractor,
+            EmbeddingExtractor,
+            CosineSimilarityBuilder,
+            OverlapScoreBuilder,
+            Parallel,
+        )
+        from ragas.testset.transforms.extractors.llm_based import (
+            ThemesExtractor,
+            NERExtractor,
+        )
+        from ragas.testset.transforms.filters import CustomNodeFilter
+    except ImportError as exc:
+        raise RuntimeError(f"Missing ragas transform modules: {exc}") from exc
+
+    def _filter_docs(node):
+        return node.type == NodeType.DOCUMENT
+
+    def _filter_chunks(node):
+        return node.type == NodeType.CHUNK
+
+    # Phase 1: Generate document-level summaries
+    apply_transforms(
+        knowledge_graph,
+        [SummaryExtractor(llm=llm, filter_nodes=_filter_docs)],
     )
+    log_progress("phase 1/2: generated document summaries")
+
+    # Propagate summaries from DOCUMENT parents to CHUNK children.
+    # CustomNodeFilter reads summary from parent; EmbeddingExtractor reads
+    # from the CHUNK node directly.  Both need it available.
+    from ragas.testset.graph_queries import get_parent_nodes
+
+    propagated = 0
+    for node in knowledge_graph.nodes:
+        if node.type == NodeType.CHUNK:
+            parents = get_parent_nodes(node, knowledge_graph)
+            if parents and "summary" in parents[0].properties:
+                node.properties["summary"] = parents[0].properties["summary"]
+                propagated += 1
+    log_progress(f"propagated summaries from DOCUMENT → {propagated} CHUNK nodes")
+
+    # Phase 2: Filter, embed, extract themes/entities, build relationships
+    transforms_phase2 = [
+        CustomNodeFilter(llm=llm, filter_nodes=_filter_chunks),
+        Parallel(
+            EmbeddingExtractor(
+                embedding_model=generator.embedding_model,
+                property_name="summary_embedding",
+                embed_property_name="summary",
+                filter_nodes=_filter_chunks,
+            ),
+            ThemesExtractor(llm=llm, filter_nodes=_filter_chunks),
+            NERExtractor(llm=llm, filter_nodes=_filter_chunks),
+        ),
+        Parallel(
+            CosineSimilarityBuilder(
+                property_name="summary_embedding",
+                new_property_name="summary_similarity",
+                threshold=0.7,
+                filter_nodes=_filter_chunks,
+            ),
+            OverlapScoreBuilder(threshold=0.01, filter_nodes=_filter_chunks),
+        ),
+    ]
+    apply_transforms(knowledge_graph, transforms_phase2)
+    log_progress("phase 2/2: finished remaining transforms")
+
+    # Save transformed KG
     kg_path = Path(kg_output)
     kg_path.parent.mkdir(parents=True, exist_ok=True)
     knowledge_graph.save(kg_path)
     log_progress(f"saved transformed knowledge graph to {kg_path}")
 
+    # ---- Step 6: Set up personas and query distribution ----
     generator.knowledge_graph = knowledge_graph
     generator.persona_list = create_v1_personas()
-    log_progress(f"generating {testset_size} Ragas test samples")
+    log_progress(f"generating {testset_size} Ragas test samples with {len(generator.persona_list)} personas")
+
+    query_distribution = create_v1_query_distribution(generator.llm)
+    # 过滤掉权重 ≤0 的合成器，避免 ragas 内部以 n=0 调用时报错
+    # (e.g. MultiHopAbstractQuerySynthesizer → find_n_indirect_clusters(n=0) → ValueError)
+    active_distribution = [(syn, w) for syn, w in query_distribution if w > 0]
+    if len(active_distribution) < len(query_distribution):
+        skipped = len(query_distribution) - len(active_distribution)
+        log_progress(f"skipping {skipped} synthesizer(s) with zero weight")
+
     return generator.generate(
         testset_size=testset_size,
-        query_distribution=create_v1_query_distribution(generator.llm),
+        query_distribution=active_distribution,
         num_personas=len(generator.persona_list),
     )
 

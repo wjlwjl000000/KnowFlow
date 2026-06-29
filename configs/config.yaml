@@ -2,14 +2,17 @@ knowledge_base:
   root: knowledge_base
   registry: documents.json
   documents_dir: documents
-  dataset: ragas_dataset.csv
+  dataset: evaluation_dataset.csv
 parser:
-  type: sentence_splitter
-  chunk_size: 512
+  type: markdown
+  chunk_size: 1024
   overlap: 80
+  min_chunk_size: 150
+  header_path_separator: " > "
 embedding:
-  provider: openai
-  model: text-embedding-3-small
+  provider: local
+  model: E:/E/projects/models/bge-large-zh-v1.5
+  batch_size: 32
 retriever:
   strategy: hybrid_rrf
   top_k: 16
@@ -22,9 +25,16 @@ response:
   partial_evidence_top_n: 3
 llm:
   provider: openai
-  model: gpt-4.1-mini
+  model: gpt-5-mini
   prompt_id: answer_v1
   context_window: 128000
+query_rewriter:
+  enabled: true
+  provider: deepseek
+  model: deepseek-v4-flash
+reranker:
+  enabled: true
+  model_path: E:/E/projects/models/model
 phoenix:
   endpoint: http://localhost:6006
   project_name: knowflow-v1

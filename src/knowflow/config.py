@@ -1,8 +1,10 @@
+import os
 from math import isclose
 from pathlib import Path
 from typing import Literal
 
 import yaml
+from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -18,14 +20,17 @@ class KnowledgeBaseConfig(ConfigModel):
 
 
 class ParserConfig(ConfigModel):
-    type: Literal["sentence_splitter"]
+    type: Literal["sentence_splitter", "markdown"]
     chunk_size: int = Field(gt=0)
     overlap: int = Field(ge=0)
+    min_chunk_size: int = Field(gt=0, default=150)
+    header_path_separator: str = Field(default=" > ")
 
 
 class EmbeddingConfig(ConfigModel):
     provider: str
     model: str
+    batch_size: int | None = None
 
 
 class HybridConfig(ConfigModel):
@@ -54,6 +59,18 @@ class LLMConfig(ConfigModel):
     context_window: int = Field(gt=0)
 
 
+class QueryRewriterConfig(ConfigModel):
+    enabled: bool = False
+    provider: str = "openai"
+    model: str = "gemini-2.5-flash"
+
+
+class RerankerConfig(ConfigModel):
+    enabled: bool = True
+    model_path: str = "E:/E/projects/models/model"
+
+
+
 class PhoenixConfig(ConfigModel):
     endpoint: str
     project_name: str
@@ -71,6 +88,8 @@ class RuntimeConfig(ConfigModel):
     context: ContextConfig
     response: ResponseConfig
     llm: LLMConfig
+    query_rewriter: QueryRewriterConfig = Field(default_factory=QueryRewriterConfig)
+    reranker: RerankerConfig = Field(default_factory=RerankerConfig)
     phoenix: PhoenixConfig
     ragas: RagasConfig
 
@@ -101,3 +120,49 @@ def load_runtime_config(path: str | Path) -> RuntimeConfig:
     with Path(path).open(encoding="utf-8") as config_file:
         raw_config = yaml.safe_load(config_file)
     return RuntimeConfig.model_validate(raw_config)
+
+
+#: Mapping from config provider name to (api_key_env, base_url_env) env var names.
+_PROVIDER_ENV_MAP: dict[str, tuple[str, str]] = {
+    "google": ("GOOGLE_API_KEY", "GOOGLE_BASE_URL"),
+    "zhipuai": ("ZHIPUAI_EMBEDDINGS_API_KEY", "ZHIPUAI_EMBEDDINGS_BASE_URL"),
+    "openai": ("CHATGPT_API_KEY", "CHATGPT_BASE_URL"),
+}
+
+
+def resolve_llm_env(llm_config: LLMConfig) -> tuple[str, str]:
+    """Return ``(api_key, base_url)`` for *llm_config.provider* from env vars."""
+    prefix = llm_config.provider
+    api_key_env: str
+    base_url_env: str
+    if prefix == "google":
+        api_key_env, base_url_env = "GOOGLE_API_KEY", "GOOGLE_BASE_URL"
+    elif prefix == "openai":
+        api_key_env, base_url_env = "CHATGPT_API_KEY", "CHATGPT_BASE_URL"
+    else:
+        api_key_env = f"{prefix.upper()}_API_KEY"
+        base_url_env = f"{prefix.upper()}_BASE_URL"
+    api_key = os.environ.get(api_key_env, "")
+    base_url = os.environ.get(base_url_env, "")
+    return api_key, base_url
+
+
+def resolve_embedding_env(embedding_config: EmbeddingConfig) -> tuple[str, str]:
+    """Return ``(api_key, base_url)`` for *embedding_config.provider* from env vars."""
+    prefix = embedding_config.provider
+    if prefix == "zhipuai":
+        api_key_env = "ZHIPUAI_EMBEDDINGS_API_KEY"
+        base_url_env = "ZHIPUAI_EMBEDDINGS_BASE_URL"
+    elif prefix == "openai":
+        api_key_env, base_url_env = "OPENAI_API_KEY", "OPENAI_BASE_URL"
+    else:
+        api_key_env = f"{prefix.upper()}_API_KEY"
+        base_url_env = f"{prefix.upper()}_BASE_URL"
+    api_key = os.environ.get(api_key_env, "")
+    base_url = os.environ.get(base_url_env, "")
+    return api_key, base_url
+
+
+def load_dotenv_once() -> None:
+    """Load .env file from the current working directory (idempotent)."""
+    load_dotenv()

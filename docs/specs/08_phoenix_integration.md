@@ -70,4 +70,4 @@ Phoenix Integration 不做：
 
 前端不 iframe 嵌入 Phoenix。
 
-Ask 页面收到 SSE trace 事件后显示 Phoenix 外链；没有具体 trace URL 时跳转到 `phoenix.endpoint`。
+Ask 页面收到 SSE trace 事件后显示 Phoenix 外链；Phoenix 15.10.1 使用 `/redirects/traces/{otel_trace_id}` 将 OTEL trace id 解析到内部 project node id 后打开 trace 页面。没有具体 trace URL 时跳转到 `phoenix.endpoint`。

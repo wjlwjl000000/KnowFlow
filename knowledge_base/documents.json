@@ -15,20 +15,12 @@
     "version": "v1.0",
     "updated_at": "2026-05-24"
   },
-  "documents/03_travel_reimbursement_policy_v1.md": {
+  "documents/03_travel_reimbursement_policy.md": {
     "doc_id": "31d8a0ef",
-    "title": "星环科技差旅与报销制度",
-    "status": "inactive",
-    "doc_type": "policy",
-    "version": "v1.0",
-    "updated_at": "2026-05-24"
-  },
-  "documents/04_travel_reimbursement_policy_v2.md": {
-    "doc_id": "a6c2f914",
     "title": "星环科技差旅与报销制度",
     "status": "active",
     "doc_type": "policy",
-    "version": "v2.0",
+    "version": "v1.0",
     "updated_at": "2026-05-24"
   },
   "documents/05_it_ticket_policy.md": {
@@ -62,5 +54,53 @@
     "doc_type": "faq",
     "version": "v1.0",
     "updated_at": "2026-05-24"
+  },
+  "documents/09_expense_approval_process.md": {
+    "doc_id": "0744835b",
+    "title": "星环科技费用审批流程指南",
+    "status": "active",
+    "doc_type": "process",
+    "version": "v1.1",
+    "updated_at": "2026-06-08"
+  },
+  "documents/10_data_export_approval_process.md": {
+    "doc_id": "cbb2c4b7",
+    "title": "星环科技数据导出申请流程指南",
+    "status": "active",
+    "doc_type": "process",
+    "version": "v1.1",
+    "updated_at": "2026-06-08"
+  },
+  "documents/11_onboarding_offboarding_process.md": {
+    "doc_id": "f49788f2",
+    "title": "星环科技入职与离职流程指南",
+    "status": "active",
+    "doc_type": "process",
+    "version": "v1.1",
+    "updated_at": "2026-06-08"
+  },
+  "documents/12_remote_work_and_device_policy.md": {
+    "doc_id": "5935d641",
+    "title": "星环科技远程办公与设备使用规范",
+    "status": "active",
+    "doc_type": "policy",
+    "version": "v1.1",
+    "updated_at": "2026-06-08"
+  },
+  "documents/13_ai_assistant_workflow_policy.md": {
+    "doc_id": "bca69ff5",
+    "title": "星环科技 AI 助手工作流规范",
+    "status": "active",
+    "doc_type": "process",
+    "version": "v1.1",
+    "updated_at": "2026-06-08"
+  },
+  "documents/14_customer_onsite_support_process.md": {
+    "doc_id": "1f5f7e47",
+    "title": "星环科技客户现场支持流程指南",
+    "status": "active",
+    "doc_type": "process",
+    "version": "v1.1",
+    "updated_at": "2026-06-08"
   }
 }

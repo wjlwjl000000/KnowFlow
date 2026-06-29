@@ -114,3 +114,44 @@ def test_config_cannot_declare_secret_fields(tmp_path, secret_name):
 
     with pytest.raises(ValidationError):
         load_runtime_config(write_config(tmp_path, raw_config))
+
+
+def test_parser_type_markdown_is_valid(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["parser"]["type"] = "markdown"
+    raw_config["parser"]["chunk_size"] = 1024
+    raw_config["parser"]["min_chunk_size"] = 150
+    cfg = load_runtime_config(write_config(tmp_path, raw_config))
+    assert cfg.parser.type == "markdown"
+
+
+def test_parser_type_markdown_accepts_default_min_chunk_size(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["parser"]["type"] = "markdown"
+    raw_config["parser"]["chunk_size"] = 1024
+    # min_chunk_size has default=150, omit it (not in BASE_CONFIG)
+    cfg = load_runtime_config(write_config(tmp_path, raw_config))
+    assert cfg.parser.min_chunk_size == 150
+
+
+def test_parser_min_chunk_size_must_be_positive(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["parser"]["min_chunk_size"] = 0
+    with pytest.raises(ValidationError):
+        load_runtime_config(write_config(tmp_path, raw_config))
+
+
+def test_parser_type_sentence_splitter_still_valid(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["parser"]["type"] = "sentence_splitter"
+    raw_config["parser"]["chunk_size"] = 512
+    raw_config["parser"]["overlap"] = 80
+    cfg = load_runtime_config(write_config(tmp_path, raw_config))
+    assert cfg.parser.type == "sentence_splitter"
+
+
+def test_parser_rejects_unknown_type(tmp_path):
+    raw_config = deepcopy(BASE_CONFIG)
+    raw_config["parser"]["type"] = "hierarchical"
+    with pytest.raises(ValidationError):
+        load_runtime_config(write_config(tmp_path, raw_config))

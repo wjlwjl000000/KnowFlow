@@ -12,17 +12,56 @@ dependencies = [
     "bm25s",
     "chromadb",
     "fastapi",
+    "jieba",
+    "langchain-community",
     "langchain-openai",
     "llama-index-core",
+    "llama-index-embeddings-openai",
+    "llama-index-llms-openai",
     "llama-index-retrievers-bm25",
     "llama-index-vector-stores-chroma",
     "openinference-instrumentation-langchain",
     "openinference-instrumentation-llama-index",
     "pandas",
     "pydantic>=2",
+    "python-dotenv",
+    "rapidfuzz",
     "PyYAML",
     "ragas",
     "uvicorn[standard]",
+
+    "aiohttp",
+    "beautifulsoup4",
+    "datasets",
+    "FlagEmbedding",
+    "huggingface-hub",
+    "langchain",
+    "langchain-chroma",
+    "langchain-core",
+    "langgraph",
+    "mineru-open-sdk",
+    "numpy",
+    "onnxruntime-gpu",
+    "openai",
+    "openinference-instrumentation",
+    "optimum[onnxruntime-gpu]",
+    "openinference-semantic-conventions",
+    "opentelemetry-instrumentation",
+    "openpyxl",
+    "pypdf",
+    "python-docx",
+    "rank-bm25",
+    "scikit-learn",
+    "sentence-transformers",
+    "streamlit",
+    "tenacity",
+    "torch==2.3.1",
+    "torchaudio==2.3.1",
+    "torchvision==0.18.1",
+    "tornado",
+    "transformers",
+    "trulens-core",
+    "zhipuai",
 ]
 
 [project.optional-dependencies]
@@ -32,8 +71,12 @@ test = [
     "pytest-asyncio",
 ]
 
+[project.scripts]
+knowflow-kb = "knowflow.indexing.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+markers = ["phoenix: tests that require a running Phoenix server"]
