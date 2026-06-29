@@ -361,11 +361,18 @@ def build_runtime_rag(config: RuntimeConfig) -> RuntimeRAGService:
         top_k=config.retriever.top_k,
     )
 
+    # Reranker (optional)
+    reranker = None
+    if config.reranker.enabled:
+        from knowflow.retrieval.reranker import OnnxReranker
+        reranker = OnnxReranker(config.reranker.model_path)
+
     # Retrieval service
     retrieval = RetrievalService(
         vector_store=vector_store,
         bm25_loader=bm25_loader,
         embed_model=embed_model,
+        reranker=reranker,
     )
 
     # Query rewriter

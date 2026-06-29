@@ -8,10 +8,26 @@ Uses onnxruntime + HuggingFace tokenizer to load a BERT-style ONNX model
 
 from __future__ import annotations
 
+import sys
 from typing import Any, List, Optional
 
 import numpy as np
 from llama_index.core.base.embeddings.base import BaseEmbedding, Embedding
+
+# -- compat shim: ragas 0.4.3 imports ChatVertexAI from the old
+#    langchain_community.chat_models.vertexai path.  langchain-community
+#    >=0.3 moved it into langchain-google-vertexai.  Bridge the old path
+#    so ragas resolves without downgrading langchain-community. ----------
+if "langchain_community.chat_models.vertexai" not in sys.modules:
+    from langchain_google_vertexai.chat_models import (  # type: ignore[import-not-found]
+        ChatVertexAI,
+    )
+
+    _shim = type(sys)("langchain_community.chat_models.vertexai")
+    _shim.ChatVertexAI = ChatVertexAI
+    sys.modules["langchain_community.chat_models.vertexai"] = _shim
+# ----------------------------------------------------------------------
+
 from ragas.embeddings.base import BaseRagasEmbedding
 
 

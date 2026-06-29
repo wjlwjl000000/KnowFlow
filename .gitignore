@@ -22,3 +22,14 @@ test-results/
 knowledge_base/.index/
 iii.exe
 package.json
+
+# SSL 私钥
+certs/privkey.pem
+
+# Java build
+gateway/target/
+
+# Monitoring data (Phase 3)
+data/prometheus/
+data/grafana/
+data/loki/

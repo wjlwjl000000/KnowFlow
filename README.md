@@ -22,6 +22,7 @@ v1 MVP 已完成并归档，覆盖完整的 RAG 闭环：文档资产 -> 索引�
 - Ask API：POST /api/ask + GET /api/ask/{id}/events SSE 流式推送，SQLite 状态持久化
 - Phoenix 集成：LangChain Instrumentation，Trace/Span 收集，Dataset 导入，Experiment 与 Ragas 评估
 - Vue 3 前端：Ask 单页工作台，实时 SSE 事件展示和引用卡片
+- **Java Gateway（Phase 1）**：Nginx + Spring Cloud Gateway 透明网关，TLS 终止、路由转发、SSE 透传，Python 零改动
 
 关键设计方向：
 
@@ -88,12 +89,78 @@ python scripts/run_experiment.py
 
 KnowFlow 前端不提供 experiment 启动入口。`scripts/run_experiment.py` 会读取 `knowledge_base/ragas_dataset.csv`，在 Phoenix 中创建 dataset，复用 Runtime RAG 执行 task，并写入四个 Ragas evaluator 的 float 结果。脚本完成后，在 Phoenix 的 Datasets 页面打开对应 dataset，再进入 Experiments 查看 evaluator results。
 
+## Java Gateway 生产部署
+
+KnowFlow 提供了一套基于 Java（Spring Cloud Gateway）的生产级网关方案，为 Python FastAPI 服务补齐路由、鉴权、限流、监控等横切能力。
+
+**核心原则：Python 零改动。** 去掉 Java 层，`python -m uvicorn` 依然可以独立提供完整 RAG 服务。
+
+### 架构
+
+```text
+浏览器 --HTTPS--> Nginx:443 --> Gateway:8080 --> FastAPI:8000
+```
+
+| 组件 | 职责 |
+|------|------|
+| Nginx | TLS 终止、前端静态资源、反向代理 |
+| Spring Cloud Gateway | 路由转发、JWT 校验（Phase 2）、限流（Phase 2） |
+| FastAPI | Python RAG 服务（完全不动） |
+
+### 开发路线
+
+```text
+Phase 1 ✅  最简通路：Nginx + Gateway + FastAPI，SSE 透传
+Phase 2 ⬜  安全加固：PostgreSQL + Redis + JWT + 限流
+Phase 3 ⬜  可观测性：Prometheus + Grafana + Loki 监控日志
+Phase 4 ⬜  服务治理：RabbitMQ + Kubernetes（按需启动）
+```
+
+### Phase 1 快速启动
+
+```bash
+# 1. 生成自签证书（开发用）
+openssl req -x509 -newkey rsa:4096 \
+  -keyout certs/privkey.pem -out certs/fullchain.pem \
+  -days 365 -nodes -subj "/CN=localhost"
+
+# 2. 构建前端
+cd frontend && npm install && npm run build && cd ..
+
+# 3. 确保 .env 文件存在（含 LLM API key）
+# CHATGPT_API_KEY=...
+# CHATGPT_BASE_URL=...
+# DEEPSEEK_API_KEY=...
+# DEEPSEEK_BASE_URL=...
+
+# 4. 一键启动
+docker compose up -d --build
+
+# 5. 验证
+curl -k https://localhost/api/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question":"你好"}'
+# → 202 + request_id
+```
+
+### 独立运行（无 Java 层）
+
+```bash
+python -m uvicorn knowflow.main:app --host 0.0.0.0 --port 8000
+curl http://localhost:8000/api/ask -d '{"question":"你好"}'
+# → 202 + request_id（功能完全一致）
+```
+
+---
+
 ## 文档入口
 
 - [PRD](docs/PRD.md)：产品定位、范围和验收标准
 - [ARCHITECTURE](docs/ARCHITECTURE.md)：系统架构、模块划分和依赖方向
 - [Spec Index](docs/specs/00_index.md)：模块级设计文档入口
 - [Archived Implementation Plan](docs/archive/IMPLEMENTATION_PLAN_v1_MVP_COMPLETED.md)：v1 实施顺序、文件边界和验证记录
+- [Java Gateway 设计文档](docs/superpowers/specs/2026-06-20-java-gateway-design.md)：四阶段 Java 网关生产级部署方案
+- [Java Gateway Phase 1 实施计划](docs/superpowers/plans/2026-06-21-java-gateway-phase1.md)：Phase 1 详细实施步骤
 
 主要模块 spec：
 
@@ -119,6 +186,16 @@ KnowFlow/
     PRD.md
     ARCHITECTURE.md
     specs/
+    superpowers/
+      specs/2026-06-20-java-gateway-design.md
+      plans/2026-06-21-java-gateway-phase1.md
+  gateway/                        # Java Gateway 项目（Phase 1）
+    pom.xml
+    Dockerfile.gateway
+    src/main/java/knowflow/gateway/
+      GatewayApplication.java
+    src/main/resources/
+      application.yml
   knowledge_base/
     documents/
     documents.json
@@ -127,6 +204,11 @@ KnowFlow/
     generate_ragas_dataset.py
   storage/
   tests/
+  Dockerfile.python               # Python 服务镜像
+  docker-compose.yml              # 三服务编排
+  nginx.conf                      # Nginx 反向代理
+  certs/                          # SSL 证书
+  .dockerignore
 ```
 
 ## Knowledge Base

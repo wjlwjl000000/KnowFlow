@@ -1,5 +1,10 @@
 """KnowFlow FastAPI application entry point."""
 
+import os
+import warnings
+warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*")
+warnings.filterwarnings("ignore", category=FutureWarning, module="google.api_core")
+
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -24,7 +29,7 @@ def _init_phoenix(cfg):
         from phoenix.otel import register
 
         tracer_provider = register(
-            endpoint="http://localhost:6006/v1/traces",
+            endpoint=cfg.phoenix.endpoint.rstrip("/") + "/v1/traces",
             project_name=cfg.phoenix.project_name,
             auto_instrument=False,
             protocol="http/protobuf",
@@ -53,12 +58,19 @@ def _init_phoenix(cfg):
 def create_app() -> FastAPI:
     """Build the FastAPI application with all routers and services wired."""
     app = FastAPI(title="KnowFlow")
+
+    # Health check endpoint（Docker healthcheck 依赖）
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok"}
+
     app.include_router(ask_router)
 
     # ------------------------------------------------------------------
     # Dependency assembly
     # ------------------------------------------------------------------
-    cfg = load_runtime_config("configs/config.yaml")
+    config_path = os.environ.get("CONFIG_PATH", "configs/config.yaml")
+    cfg = load_runtime_config(config_path)
     kb_root = Path(cfg.knowledge_base.root)
     persist_dir = kb_root / ".index"
 

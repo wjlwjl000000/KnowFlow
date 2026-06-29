@@ -37,8 +37,13 @@ from knowflow.config import (
     RetrieverConfig,
     resolve_llm_env,
 )
+from typing import TYPE_CHECKING
+
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 from knowflow.retrieval.bm25_loader import BM25Loader
+
+if TYPE_CHECKING:
+    from knowflow.retrieval.reranker import OnnxReranker
 
 
 _PROMPTS_DIR = Path("configs/prompts")
@@ -217,10 +222,12 @@ class RetrievalService:
         vector_store,
         bm25_loader: BM25Loader,
         embed_model,
+        reranker: OnnxReranker | None = None,
     ) -> None:
         self._vector_store = vector_store
         self._bm25_loader = bm25_loader
         self._embed_model = embed_model
+        self._reranker = reranker
 
     def build_retriever(self, config: RetrieverConfig):
         """Return a llama-index retriever for *config*."""
@@ -258,15 +265,16 @@ class RetrievalService:
         config: RetrieverConfig,
         rewriter: QueryRewriter | None = None,
     ) -> list[CandidateNode]:
-        """Retrieve with optional dual-path query rewriting.
+        """Retrieve with optional dual-path query rewriting and reranking.
 
         Dual-path mode (rewriter enabled):
         1. Rewrite query for BM25; vector uses original question.
         2. Run BM25 query against BM25 retriever.
         3. Run original query against vector retriever.
-        4. Merge by BM25-first order + dedup.
+        4. Rerank each channel via LlamaIndex postprocessor.
+        5. Merge by rerank score + dedup.
 
-        Fallback mode (no rewriter): original hybrid retriever.
+        Fallback mode (no rewriter): original hybrid retriever + optional rerank.
         """
         if rewriter is not None and rewriter.enabled:
             bm25_query = await rewriter.rewrite(query)
@@ -281,30 +289,64 @@ class RetrievalService:
             bm25_nodes = bm25_retriever.retrieve(bm25_query)
             vector_nodes = vector_retriever.retrieve(query)
 
+            # Rerank at LlamaIndex level (NodeWithScore) — auto-traced by OpenInference
+            if self._reranker is not None:
+                from llama_index.core import QueryBundle
+                bm25_nodes = self._reranker.postprocess_nodes(
+                    bm25_nodes, QueryBundle(bm25_query)
+                )
+                vector_nodes = self._reranker.postprocess_nodes(
+                    vector_nodes, QueryBundle(query)
+                )
+
+            # Convert to CandidateNode and merge by score
             bm25_candidates = [
-                c
-                for c in (_to_candidate_node(n) for n in bm25_nodes)
+                c for c in (_to_candidate_node(n) for n in bm25_nodes)
                 if c.metadata.status == "active"
             ]
             vector_candidates = [
-                c
-                for c in (_to_candidate_node(n) for n in vector_nodes)
+                c for c in (_to_candidate_node(n) for n in vector_nodes)
                 if c.metadata.status == "active"
             ]
-
-            # Merge: BM25 first, then vector, dedup by content
-            seen: set[str] = set()
-            merged: list[CandidateNode] = []
-            for node in bm25_candidates + vector_candidates:
-                key = node.content
-                if key not in seen:
-                    seen.add(key)
-                    merged.append(node)
-            return merged[:config.top_k]
+            return _merge_candidates(
+                bm25_candidates, vector_candidates, config.top_k
+            )
 
         # Fallback: original hybrid retriever with single query
         retriever = self.build_retriever(config)
         nodes = retriever.retrieve(query)
+
+        if self._reranker is not None:
+            from llama_index.core import QueryBundle
+            nodes = self._reranker.postprocess_nodes(
+                nodes, QueryBundle(query)
+            )
+
         candidates = [_to_candidate_node(n) for n in nodes]
         candidates = [c for c in candidates if c.metadata.status == "active"]
         return candidates
+
+
+# ------------------------------------------------------------------
+# Merge helper
+# ------------------------------------------------------------------
+
+
+def _merge_candidates(
+    primary: list[CandidateNode],
+    secondary: list[CandidateNode],
+    top_k: int,
+) -> list[CandidateNode]:
+    """Merge two candidate lists by score descending, dedup by content."""
+    seen: set[str] = set()
+    merged: list[CandidateNode] = []
+    for node in sorted(
+        primary + secondary,
+        key=lambda n: n.score or 0,
+        reverse=True,
+    ):
+        key = node.content
+        if key not in seen:
+            seen.add(key)
+            merged.append(node)
+    return merged[:top_k]

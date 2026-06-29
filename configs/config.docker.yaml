@@ -1,0 +1,44 @@
+# Docker 环境配置 — 使用容器内 Linux 路径
+# 启动容器时需挂载模型目录：-v <host_models_dir>:/models
+knowledge_base:
+  root: knowledge_base
+  registry: documents.json
+  documents_dir: documents
+  dataset: evaluation_dataset.csv
+parser:
+  type: markdown
+  chunk_size: 1024
+  overlap: 80
+  min_chunk_size: 150
+  header_path_separator: " > "
+embedding:
+  provider: local
+  model: /models/bge-large-zh-v1.5
+  batch_size: 32
+retriever:
+  strategy: hybrid_rrf
+  top_k: 16
+  hybrid:
+    dense_weight: 0.5
+    sparse_weight: 0.5
+context:
+  top_n: 8
+response:
+  partial_evidence_top_n: 3
+llm:
+  provider: openai
+  model: gpt-5-mini
+  prompt_id: answer_v1
+  context_window: 128000
+query_rewriter:
+  enabled: true
+  provider: deepseek
+  model: deepseek-v4-flash
+reranker:
+  enabled: true
+  model_path: /models/model
+phoenix:
+  endpoint: http://host.docker.internal:6006
+  project_name: knowflow-v1
+ragas:
+  metrics: [faithfulness, answer_relevancy, context_precision, context_recall]
