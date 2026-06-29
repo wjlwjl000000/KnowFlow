@@ -29,6 +29,18 @@ load_dotenv()
 
 from openai import AsyncOpenAI
 from phoenix.client import Client
+
+# ---------------------------------------------------------------------------
+# Patch: ragas 引用了 langchain_community.chat_models.vertexai（已废弃），
+# 该模块已迁移到 langchain_google_vertexai。通过 sys.modules 做映射。
+# ---------------------------------------------------------------------------
+import sys as _sys
+try:
+    import langchain_google_vertexai.chat_models as _vertexai_patch
+    _sys.modules["langchain_community.chat_models.vertexai"] = _vertexai_patch
+except ImportError:
+    pass
+
 from ragas.llms import llm_factory
 
 from knowflow.config import load_runtime_config
@@ -267,7 +279,7 @@ def main() -> None:
             _eval_context_precision,
             _eval_non_llm_context_recall,
         ],
-        experiment_name="knowflow-v1-evaluation",
+        experiment_name="单重写+重排",
         experiment_description="Ragas evaluation of KnowFlow v1 RAG pipeline",
     )
     exp_id = experiment.get("id", "unknown") if isinstance(experiment, dict) else getattr(experiment, "id", "unknown")
