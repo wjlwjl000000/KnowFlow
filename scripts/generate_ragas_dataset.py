@@ -20,17 +20,7 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
 from dotenv import load_dotenv
 
-# -- compat shim: ragas 导入链会触发 langchain_community.chat_models.vertexai，
-#    该模块已迁移到 langchain_google_vertexai，做模块映射。
-import sys as _sys
-if "langchain_community.chat_models.vertexai" not in _sys.modules:
-    try:
-        import langchain_google_vertexai.chat_models as _vertexai_m
-        _shim = type(_sys)("langchain_community.chat_models.vertexai")
-        _shim.ChatVertexAI = _vertexai_m.ChatVertexAI
-        _sys.modules["langchain_community.chat_models.vertexai"] = _shim
-    except ImportError:
-        pass
+import knowflow._compat  # noqa: F401  isort: skip
 
 
 @dataclass(frozen=True)

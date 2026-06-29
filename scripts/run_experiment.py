@@ -30,16 +30,7 @@ load_dotenv()
 from openai import AsyncOpenAI
 from phoenix.client import Client
 
-# ---------------------------------------------------------------------------
-# Patch: ragas 引用了 langchain_community.chat_models.vertexai（已废弃），
-# 该模块已迁移到 langchain_google_vertexai。通过 sys.modules 做映射。
-# ---------------------------------------------------------------------------
-import sys as _sys
-try:
-    import langchain_google_vertexai.chat_models as _vertexai_patch
-    _sys.modules["langchain_community.chat_models.vertexai"] = _vertexai_patch
-except ImportError:
-    pass
+import knowflow._compat  # noqa: F401  isort: skip
 
 from ragas.llms import llm_factory
 
