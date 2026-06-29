@@ -58,6 +58,12 @@ def _init_phoenix(cfg):
 def create_app() -> FastAPI:
     """Build the FastAPI application with all routers and services wired."""
     app = FastAPI(title="KnowFlow")
+
+    # Health check endpoint（Docker healthcheck 依赖）
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok"}
+
     app.include_router(ask_router)
 
     # ------------------------------------------------------------------

@@ -17,7 +17,7 @@ WORKDIR /app
 RUN sed -i 's@http://deb.debian.org@http://mirrors.aliyun.com@g' /etc/apt/sources.list.d/debian.sources \
     && sed -i 's@http://security.debian.org@http://mirrors.aliyun.com/debian-security@g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libstdc++6 \
+    && apt-get install -y --no-install-recommends libstdc++6 curl \
     && rm -rf /var/lib/apt/lists/*
 ENV PYTHONUTF8=1
 
