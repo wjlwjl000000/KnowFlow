@@ -94,14 +94,17 @@ RuntimeRAGService (不变，继续服务 Evaluation pipeline)
 from langchain.agents import AgentState
 
 class KnowFlowAgentState(AgentState):
-    sub_queries: list[str]       # 累积所有子问题
-    mastered_info: list[str]     # 累积掌握信息（下标与 sub_queries 一一对应）
+    sub_queries: list[str]              # 累积所有子问题
+    mastered_info: list[str]            # 累积掌握信息（下标与 sub_queries 一一对应）
+    source_pool: list[str]              # 累积已引用的 chunk_id（供 Knowledge Memory 沉淀）
+    marker_to_chunk_id: dict[str, str]  # 当前轮 marker → chunk_id 映射（每轮清空）
 ```
 
 - `sub_queries[i]` ↔ `mastered_info[i]` 通过下标映射
 - 初始为空列表
 - 新子问题追加时，`mastered_info` 对应位置填入 `"[待查证]"` 占位
-- `write_answer` 用实际内容替换占位符
+- `write_answer` 用实际内容替换占位符，同步将 markers 解析后的 chunk_id 写入 `source_pool`
+- `marker_to_chunk_id` 由 `search_knowledge_base` 装载，`write_answer` 消费后清空
 
 ### FinalAnswer（LLM 输出）
 
@@ -122,7 +125,11 @@ class FinalAnswer(BaseModel):
     )
 ```
 
-## 5. 中间件：@dynamic_prompt
+## 5. 中间件
+
+Agent 使用两个中间件，按顺序注册：
+
+### 5.1 @dynamic_prompt — 草稿记忆 + Knowledge Memory + 终止提示
 
 ```python
 from langchain.agents.middleware import dynamic_prompt
@@ -164,7 +171,35 @@ _EXIT_PROMPT = """
 
 每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后按顺序拼接：草稿记忆 → Knowledge Memory → 终止提示（如触发）。
 
-### 草稿记忆格式
+### 5.2 @before_model — 裁剪旧 chunk 结果
+
+每轮 LLM 调用前，仅保留最近一次 `search_knowledge_base` 的 `ToolMessage`，历史轮次的旧 chunk 结果全部丢弃。`write_answer` 已将信息提取到草稿记忆，旧 chunk 不再需要。**大幅节省 token**——假设每轮检索 10 个 chunk，3 轮累计 30 个 chunk 的上下文窗口压力，裁剪后始终只保留最新 10 个。
+
+```python
+from langchain.agents.middleware import before_model
+from langchain.messages import ToolMessage
+
+@before_model
+def prune_stale_chunks(state):
+    messages = state.get("messages", [])
+    pruned = []
+    seen_search = False
+    for msg in reversed(messages):
+        is_search = (
+            isinstance(msg, ToolMessage)
+            and msg.name == "search_knowledge_base"
+        )
+        if is_search:
+            if not seen_search:
+                pruned.insert(0, msg)   # 保留最近一次
+                seen_search = True
+            # else: 丢弃旧的 chunk 结果
+        else:
+            pruned.insert(0, msg)       # 保留所有非 chunk 消息
+    return Command(update={"messages": pruned})
+```
+
+### 5.3 草稿记忆格式
 
 ```markdown
 ## 草稿记忆
@@ -199,29 +234,60 @@ _EXIT_PROMPT = """
   2. 去重：已存在于 `sub_queries` 中的跳过，重复项单独告知 LLM
   3. 追加新子问题到 `sub_queries`，对应 `mastered_info` 写入 `"[待查证]"` 占位
   4. `asyncio.gather` 并发调用 `RetrievalService.retrieve_async()`，不经过 LLM 生成
-  5. 返回结构化原始 chunk（按子问题分组，含 doc_id、title、score、chunk 内容）
-  6. 通过 `Command(update={...})` 更新状态
+  5. 为每个 chunk 分配 marker（如 `[c0]`、`[c1]`），写入 `marker_to_chunk_id` 映射
+  6. 返回结构化原始 chunk（每个 chunk 带 marker 标记）
+  7. 通过 `Command(update={...})` 更新状态
 
-- **返回格式**: 按子问题分组的 XML，每个子问题包含 `chunks_retrieved` 和 chunk 列表。重复项在 `duplicates_skipped` 区块提示，引导 LLM 拆分或检查已有记录。
+- **返回格式**: 按子问题分组的 XML，每个 chunk 带 `marker` 属性。重复项在 `duplicates_skipped` 区块提示。
+
+```xml
+<search_results>
+  <sub_query index="0" query="差旅报销金额上限是多少？">
+    <chunks_retrieved>2</chunks_retrieved>
+    <chunk marker="[c0]" doc_id="a1b2" title="差旅报销制度" score="0.92">
+      第3.2条：国内差旅住宿费上限为500元/晚...
+    </chunk>
+    <chunk marker="[c1]" doc_id="a1b2" title="差旅报销制度" score="0.87">
+      一线城市（北上广深）住宿标准上浮至700元/晚...
+    </chunk>
+  </sub_query>
+</search_results>
+```
+
+Agent 通过 marker 引用 chunk，系统层通过 `marker_to_chunk_id` 映射到真实 chunk_id。Agent 无法直接接触 chunk_id。
 
 ### write_answer
 
-- **参数**: `indexes: list[int]`, `answers: list[str]`
-- **职责**: 将 LLM 对多个子问题的分析结果批量写入 `mastered_info`，`indexes[i]` ↔ `answers[i]` 一一对应
+- **参数**: `indexes: list[int]`, `answers: list[str]`, `markers: list[list[str]]`
+- `indexes[i]` ↔ `answers[i]` ↔ `markers[i]` 三维对应
+- **职责**: 批量写入掌握情况 + 解析 marker 写入 source_pool
 - **写入规则**:
   - chunk 足够 → 写出完整答案
   - 部分信息 → 写已知部分，末尾用 `[待查证: XXX]` 标注具体缺口
   - 无信息且无法拆分 → 写 `"无法回答此问题：<原因>"`
-- **批量写入减少循环轮次**
+- **内部**:
+  1. 根据 `markers` 查询 `marker_to_chunk_id` 映射，解析为 chunk_id
+  2. 将 chunk_id 去重后追加到 `source_pool`
+  3. 清空 `marker_to_chunk_id`（为下轮检索准备干净的标记空间）
+
+### Marker 容错
+
+- Agent 漏传 marker → 该 answer 不贡献 chunk_id，沉淀判断时按实际 source_pool 数量
+- Agent 传了不存在的 marker → tool 过滤，不存在的静默忽略
+- Agent 所有 answer 都无 marker → source_pool 为空，该次回答不满足 ≥2 chunk 的沉淀条件
 
 ## 7. 三条核心规则
 
 ### 规则 1：部分证据写入 + 缺口标注
 
-LLM 在 `write_answer` 的 `answer` 中自然语言标注缺口：
+LLM 在 `write_answer` 中自然语言标注缺口：
 
 ```
-write_answer(indexes=[0], answers=["住宿500元/晚，一线城市700元/晚。[待查证：交通费报销标准是否与住宿标准一致]"])
+write_answer(
+    indexes=[0],
+    answers=["住宿500元/晚，一线城市700元/晚。[待查证：交通费报销标准是否与住宿标准一致]"],
+    markers=[["[c0]", "[c1]"]]
+)
 ```
 
 ### 规则 2：重复检索拦截
@@ -233,7 +299,11 @@ write_answer(indexes=[0], answers=["住宿500元/晚，一线城市700元/晚。
 当问题已检索过、chunk 无法回答、也无法进一步拆分时，LLM 写入：
 
 ```
-write_answer(indexes=[1], answers=["无法回答此问题：知识库中未找到审批人相关信息，该问题无法进一步拆分"])
+write_answer(
+    indexes=[1],
+    answers=["无法回答此问题：知识库中未找到审批人相关信息，该问题无法进一步拆分"],
+    markers=[[]]     # 无 chunk 可引用
+)
 ```
 
 ## 8. 静态 System Prompt
@@ -278,7 +348,7 @@ self._agent = create_agent(
     tools=[search_knowledge_base, write_answer],
     system_prompt=STATIC_PROMPT,
     state_schema=KnowFlowAgentState,
-    middleware=[inject_draft_memory],
+    middleware=[prune_stale_chunks, inject_draft_memory],  # 顺序：先裁剪，再拼接
     response_format=FinalAnswer,
 )
 ```
@@ -292,13 +362,27 @@ Round 1:
   LLM → search_knowledge_base(["差旅报销金额上限", "超出差旅上限审批人"])
   Tool → state: sub_queries=添加2项, mastered_info=添加2个[待查证]
   Tool → 并发检索原始 chunk，返回结构化结果
-  LLM → write_answer([0,1], ["住宿500元/晚，一线700元。[待查证：交通费报销标准]", "部门总监审批，超过2倍需副总审批。"])
+  LLM → write_answer(
+           indexes=[0, 1],
+           answers=["住宿500元/晚，一线700元。[待查证：交通费报销标准]", "部门总监审批，超过2倍需副总审批。"],
+           markers=[["[c0]", "[c1]"], ["[c1]"]]
+         )
+  Tool → marker 解析 → source_pool: ["id_abc", "id_def"]
+  Tool → 清空 marker_to_chunk_id
 
 Round 2:
+  @before_model → 裁剪旧 chunk 结果（chunk ToolMessage 丢弃）
+  @dynamic_prompt → 注入草稿记忆（含已掌握的答案）
   LLM → search_knowledge_base(["差旅交通费报销标准"])
   Tool → state: sub_queries=追加1项, mastered_info=追加[待查证]
+  Tool → marker_to_chunk_id: ["[c0]"→id_ghi]（新标记空间）
   Tool → 去重通过，检索，返回 chunk
-  LLM → write_answer([0], ["住宿500元/晚，一线700元；交通费实报实销，高铁二等座。"])
+  LLM → write_answer(
+           indexes=[0],
+           answers=["住宿500元/晚，一线700元；交通费实报实销，高铁二等座。"],
+           markers=[["[c0]"]]
+         )
+  Tool → marker 解析 → source_pool: ["id_abc", "id_def", "id_ghi"]
   LLM → 全部完成 →
 
 输出:
@@ -318,7 +402,7 @@ Round 2:
 ### 沉淀条件
 
 - 该次回答引用了 **≥ 2 个 chunk**，过滤单 chunk 即可回答的简单问题
-- 由 `AgenticRAGService` 在 Agent 返回后判断：`len(sources) >= 2`
+- 由 `AgenticRAGService` 在 Agent 返回后判断：`len(state.source_pool) >= 2`
 
 ### 存储结构
 
@@ -333,8 +417,8 @@ Round 2:
   metadata:
     answerable: str       # 可直接回答的部分
     unanswerable: str | None
-    sources: list[str]    # 证据来源
-    chunk_ids: list[str]  # 引用的 chunk 唯一标识（用于级联删除）
+    sources: list[str]    # 证据来源（FinalAnswer.sources，已剥离 marker）
+    chunk_ids: list[str]  # 从 state.source_pool 读取（用于级联删除）
     created_at: datetime
 ```
 
