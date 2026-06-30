@@ -49,7 +49,7 @@ src/knowflow/agentic_rag/
 ├── __init__.py
 ├── service.py          # AgenticRAGService — create_agent 封装
 ├── tools.py            # search_knowledge_base + write_answer
-├── middleware.py        # @dynamic_prompt 草稿记忆注入 + Knowledge Memory 注入
+├── middleware.py        # @dynamic_prompt 草稿记忆 + Knowledge Memory 注入
 ├── models.py            # KnowFlowAgentState, FinalAnswer
 ├── knowledge_memory.py  # KnowledgeMemoryService — 长期知识记忆
 └── prompts.py           # 静态 system prompt 模板
@@ -171,35 +171,7 @@ _EXIT_PROMPT = """
 
 每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后按顺序拼接：草稿记忆 → Knowledge Memory → 终止提示（如触发）。
 
-### 5.2 @before_model — 裁剪旧 chunk 结果
-
-每轮 LLM 调用前，仅保留最近一次 `search_knowledge_base` 的 `ToolMessage`，历史轮次的旧 chunk 结果全部丢弃。`write_answer` 已将信息提取到草稿记忆，旧 chunk 不再需要。**大幅节省 token**——假设每轮检索 10 个 chunk，3 轮累计 30 个 chunk 的上下文窗口压力，裁剪后始终只保留最新 10 个。
-
-```python
-from langchain.agents.middleware import before_model
-from langchain.messages import ToolMessage
-
-@before_model
-def prune_stale_chunks(state):
-    messages = state.get("messages", [])
-    pruned = []
-    seen_search = False
-    for msg in reversed(messages):
-        is_search = (
-            isinstance(msg, ToolMessage)
-            and msg.name == "search_knowledge_base"
-        )
-        if is_search:
-            if not seen_search:
-                pruned.insert(0, msg)   # 保留最近一次
-                seen_search = True
-            # else: 丢弃旧的 chunk 结果
-        else:
-            pruned.insert(0, msg)       # 保留所有非 chunk 消息
-    return Command(update={"messages": pruned})
-```
-
-### 5.3 草稿记忆格式
+### 5.2 草稿记忆格式
 
 ```markdown
 ## 草稿记忆
@@ -269,6 +241,9 @@ Agent 通过 marker 引用 chunk，系统层通过 `marker_to_chunk_id` 映射�
   1. 根据 `markers` 查询 `marker_to_chunk_id` 映射，解析为 chunk_id
   2. 将 chunk_id 去重后追加到 `source_pool`
   3. 清空 `marker_to_chunk_id`（为下轮检索准备干净的标记空间）
+  4. 清空所有 `search_knowledge_base` 的 `ToolMessage.content`（信息已记录到草稿记忆，释放上下文空间）
+
+  清空而非删除——保留 `ToolMessage` 骨架（tool_call_id、name），将 content 替换为 `"[已记录到草稿记忆]"`，确保 Agent 框架的工具调用-响应配对不被破坏。
 
 ### Marker 容错
 
@@ -353,7 +328,7 @@ self._agent = create_agent(
     tools=[search_knowledge_base, write_answer],
     system_prompt=STATIC_PROMPT,
     state_schema=KnowFlowAgentState,
-    middleware=[prune_stale_chunks, inject_draft_memory],  # 顺序：先裁剪，再拼接
+    middleware=[inject_draft_memory],
     response_format=FinalAnswer,
 )
 ```
