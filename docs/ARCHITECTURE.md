@@ -235,3 +235,43 @@ storage/
 5. Ask 前端 MVP。
 6. Ragas Dataset 闭环。
 7. Phoenix Experiment 闭环。
+
+---
+
+## Agentic RAG Pipeline (新增)
+
+### 流水线
+
+```
+Ask API → AgenticRAGService
+              ├── create_agent (LangChain 1.0)
+              ├── @dynamic_prompt middleware
+              │     ├── Draft memory injection (草稿记忆)
+              │     └── Knowledge Memory injection (知识记忆)
+              ├── search_knowledge_base tool
+              │     └── RetrievalService.retrieve_async()
+              ├── write_answer tool
+              └── KnowledgeMemoryService
+                    └── Chroma collection: knowflow_knowledge_memory
+```
+
+### 与现有模块的关系
+
+- `RetrievalService` — 复用现有实现，仅通过 `search_knowledge_base` 工具并发调用
+- `RuntimeRAGService` — 保持不变，继续服务 Evaluation pipeline
+- `Evaluation pipeline` — 不受影响
+- `Ask API` — 后续集成适配（规划阶段确定）
+
+### 关键设计决策
+
+- **Agent 框架**: LangChain 1.0 `create_agent`，基于 LangGraph，提供原生 agentic loop
+- **状态管理**: `KnowFlowAgentState`（TypedDict），通过工具直接操作 `runtime.state`
+- **中间件**: `@dynamic_prompt` 在每次 LLM 调用前动态拼接草稿记忆 + 知识记忆 + 终止提示
+- **Marker 系统**: chunk 通过 `[cN]` marker 引用，Agent 无法直接接触真实 chunk_id
+- **去重**: 批量 few-shot LLM 语义去重，单次调用判断所有新子问题
+- **消息清理**: `write_answer` 中清空旧 ToolMessage 内容，释放上下文空间
+- **知识记忆**: 可选 Phase 2，独立 Chroma collection，向量相似度查询，级联删除
+
+### 详细设计
+
+参见 [Agentic RAG 流水线优化设计](superpowers/specs/2026-06-30-agentic-rag-design.md)。

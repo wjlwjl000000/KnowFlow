@@ -79,10 +79,10 @@ RuntimeRAGService (不变，继续服务 Evaluation pipeline)
 | Agent 编排 | `langchain.agents.create_agent` | LangChain 1.0 统一入口，内置基于 LangGraph 的 agentic loop |
 | 动态提示词 | `@dynamic_prompt` middleware | `before_model` 钩子，每轮调用前动态拼接草稿记忆 + 知识记忆 |
 | 状态管理 | 自定义 `AgentState` | `state_schema=KnowFlowAgentState`，`sub_queries` + `mastered_info` |
-| Tool 状态更新 | `ToolRuntime` + `Command` | 工具通过 `Command(update={...})` 修改状态 |
+| Tool 状态更新 | `runtime.state` 直接修改 | 工具直接操作 `runtime.state`（mutable dict），返回字符串作为 ToolMessage |
 | 结构化输出 | `response_format=FinalAnswer` | Pydantic 约束 LLM 最终输出 |
 | 并发检索 | `asyncio.gather` | 多个子问题并发调用 `RetrievalService.retrieve_async()` |
-| 去重 | tool 内部字符串匹配 | `sub_queries` 已存在则跳过 |
+| 去重 | 轻量 LLM 语义判断（`SUNFEI_MODEL="lite"`） | 与 `sub_queries` 中已有子问题语义相同则跳过 |
 | 知识记忆 | 独立 Chroma collection | 向量相似度查询（仅 embedding 匹配，不经过 RRF/重排） |
 | 级联删除 | `chunk_ids` 回溯 | 知识库更新时按 chunk_id 级联失效记忆 |
 
@@ -93,18 +93,22 @@ RuntimeRAGService (不变，继续服务 Evaluation pipeline)
 ```python
 from langchain.agents import AgentState
 
+# AgentState is a TypedDict in LangChain 1.x, not a Pydantic BaseModel.
+# Fields use plain type annotations; defaults are supplied at call sites.
 class KnowFlowAgentState(AgentState):
     sub_queries: list[str]              # 累积所有子问题
     mastered_info: list[str]            # 累积掌握信息（下标与 sub_queries 一一对应）
     source_pool: list[str]              # 累积已引用的 chunk_id（供 Knowledge Memory 沉淀）
     marker_to_chunk_id: dict[str, str]  # 当前轮 marker → chunk_id 映射（每轮清空）
+    remaining_searches: int             # 剩余允许的检索次数（从 config.max_rounds 初始化，工具中递减）
 ```
 
 - `sub_queries[i]` ↔ `mastered_info[i]` 通过下标映射
-- 初始为空列表
+- 初始值为空列表；`remaining_searches` 由 `AgenticRAGService` 从 `config.max_rounds` 初始化
 - 新子问题追加时，`mastered_info` 对应位置填入 `"[待查证]"` 占位
 - `write_answer` 用实际内容替换占位符，同步将 markers 解析后的 chunk_id 写入 `source_pool`
 - `marker_to_chunk_id` 由 `search_knowledge_base` 装载，`write_answer` 消费后清空
+- `remaining_searches` 由 `search_knowledge_base` 每调用一次递减 1，降至 0 时 `@dynamic_prompt` 注入退出提示
 
 ### FinalAnswer（LLM 输出）
 
@@ -134,30 +138,38 @@ Agent 使用两个中间件，按顺序注册：
 ```python
 from langchain.agents.middleware import dynamic_prompt
 
-@dynamic_prompt
-def inject_draft_memory(request):
-    base = request.system_prompt    # create_agent 时传入的静态 prompt
-    state = request.state           # KnowFlowAgentState
-    rounds = request.runtime.context.get("round", 0)
-    max_rounds = request.runtime.context.get("max_rounds", 3)
-    question = request.runtime.context.get("question", "")
+def build_system_prompt(base_prompt: str, state: dict, context: dict) -> str:
+    """核心逻辑 — 可直接单测，不依赖 middleware 框架。"""
+    result = base_prompt
 
     # 拼接草稿记忆
-    result = base + "\n\n" + _format_draft_memory(
+    draft = format_draft_memory(
         state.get("sub_queries", []),
         state.get("mastered_info", []),
     )
+    if draft:
+        result += "\n\n" + draft
 
-    # 查询 Knowledge Memory，命中则注入
-    memories = _query_knowledge_memory(question)
+    # Knowledge Memory — AgenticRAGService 预先查询并注入 context
+    memories = context.get("knowledge_memories")
     if memories:
-        result += "\n\n" + _format_memories_xml(memories)
+        result += "\n\n" + format_memories_xml(memories)
 
-    # 达到阈值时拼接终止提示
-    if rounds >= max_rounds:
+    # 终止提示 — 由 state.remaining_searches 控制（工具中递减）
+    if state.get("remaining_searches", 0) <= 0:
         result += _EXIT_PROMPT
 
     return result
+
+
+@dynamic_prompt
+def inject_draft_memory(request):
+    """Middleware — @dynamic_prompt 返回 AgentMiddleware 实例（非可调用函数）。"""
+    return build_system_prompt(
+        base_prompt=request.system_prompt,
+        state=request.state,
+        context=request.runtime.context,
+    )
 
 _EXIT_PROMPT = """
 
@@ -170,6 +182,10 @@ _EXIT_PROMPT = """
 ```
 
 每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后按顺序拼接：草稿记忆 → Knowledge Memory → 终止提示（如触发）。
+
+退出条件从 `rounds >= max_rounds` 改为 `state.remaining_searches <= 0`：`search_knowledge_base` 每次调用递减该值，空轮时仍会消耗计次但 LLM 无需感知回合计数。
+
+`request.runtime.context` 中的 `question`、`knowledge_memories` 由 `AgenticRAGService.ask()` 注入。
 
 ### 5.2 草稿记忆格式
 
@@ -203,12 +219,12 @@ _EXIT_PROMPT = """
 - **参数**: `sub_queries: list[str]`
 - **内部流程**:
   1. 从 `KnowFlowAgentState` 读取当前 `sub_queries`，计算起始偏移
-  2. 去重：已存在于 `sub_queries` 中的跳过，重复项单独告知 LLM
+  2. 去重：用轻量 LLM（`SUNFEI_MODEL="lite"`）对每个新子问题与 `sub_queries` 中已有子问题做语义比较，语义相同的跳过，重复项单独告知 LLM
   3. 追加新子问题到 `sub_queries`，对应 `mastered_info` 写入 `"[待查证]"` 占位
   4. `asyncio.gather` 并发调用 `RetrievalService.retrieve_async()`，不经过 LLM 生成
   5. 为每个 chunk 分配 marker（如 `[c0]`、`[c1]`），写入 `marker_to_chunk_id` 映射
-  6. 返回结构化原始 chunk（每个 chunk 带 marker 标记）
-  7. 通过 `Command(update={...})` 更新状态
+  6. 返回结构化原始 chunk（每个 chunk 带 marker 标记），同时 `remaining_searches` 递减 1
+  7. 直接修改 `runtime.state`（TypedDict），返回 XML 字符串作为 `ToolMessage.content`
 
 - **返回格式**: 按子问题分组的 XML，每个 chunk 带 `marker` 属性。重复项在 `duplicates_skipped` 区块提示。
 
@@ -241,9 +257,8 @@ Agent 通过 marker 引用 chunk，系统层通过 `marker_to_chunk_id` 映射�
   1. 根据 `markers` 查询 `marker_to_chunk_id` 映射，解析为 chunk_id
   2. 将 chunk_id 去重后追加到 `source_pool`
   3. 清空 `marker_to_chunk_id`（为下轮检索准备干净的标记空间）
-  4. 清空所有 `search_knowledge_base` 的 `ToolMessage.content`（信息已记录到草稿记忆，释放上下文空间）
-
-  清空而非删除——保留 `ToolMessage` 骨架（tool_call_id、name），将 content 替换为 `"[已记录到草稿记忆]"`，确保 Agent 框架的工具调用-响应配对不被破坏。
+  4. 清空所有 `search_knowledge_base` 的 `ToolMessage.content`：使用 `RemoveMessage` 删除旧消息 + 重新插入 `ToolMessage(content="[已记录到草稿记忆]")`，保留 tool_call_id 配对不破坏
+  5. 直接修改 `runtime.state` 写入上述变更，返回确认字符串
 
 ### Marker 容错
 
@@ -267,7 +282,7 @@ write_answer(
 
 ### 规则 2：重复检索拦截
 
-`search_knowledge_base` 内部做字符串匹配去重，已存在于 `sub_queries` 的子问题拒绝检索。返回结果中通过 `duplicates_skipped` 区块提示 LLM 检查已有记录或拆分问题。
+`search_knowledge_base` 内部用轻量 LLM 做语义去重，与 `sub_queries` 中已有子问题语义相同的拒绝检索。返回结果中通过 `duplicates_skipped` 区块提示 LLM 检查已有记录或拆分问题。
 
 ### 规则 3：无法拆解时标注
 
@@ -359,14 +374,16 @@ write_answer(
 from langchain.agents import create_agent
 
 self._agent = create_agent(
-    model=config.model,
+    model=llm,                           # ChatOpenAI 实例
     tools=[search_knowledge_base, write_answer],
-    system_prompt=STATIC_PROMPT,
-    state_schema=KnowFlowAgentState,
-    middleware=[inject_draft_memory],
-    response_format=FinalAnswer,
+    system_prompt=STATIC_PROMPT,         # 从 configs/prompts/agentic_system.md 加载
+    state_schema=KnowFlowAgentState,     # TypedDict，继承 AgentState
+    middleware=[inject_draft_memory],    # @dynamic_prompt 返回的 AgentMiddleware 实例
+    response_format=FinalAnswer,         # Pydantic BaseModel 约束结构化输出
 )
 ```
+
+`search_knowledge_base` 和 `write_answer` 均为工厂函数返回的闭包，已在构造时注入了 `retrieval_service`、`dedup_llm` 等依赖。
 
 ## 10. 完整调用示例
 
@@ -386,8 +403,7 @@ Round 1:
   Tool → 清空 marker_to_chunk_id
 
 Round 2:
-  @before_model → 裁剪旧 chunk 结果（chunk ToolMessage 丢弃）
-  @dynamic_prompt → 注入草稿记忆（含已掌握的答案）
+  @dynamic_prompt → 注入草稿记忆（含已掌握的答案，上一轮 write_answer 已清空 chunk 内容）
   LLM → search_knowledge_base(["差旅交通费报销标准"])
   Tool → state: sub_queries=追加1项, mastered_info=追加[待查证]
   Tool → marker_to_chunk_id: ["[c0]"→id_ghi]（新标记空间）
@@ -441,20 +457,23 @@ Round 2:
 
 每次新提问时，`@dynamic_prompt` 查询 Knowledge Memory：
 
-1. 用户问题做 embedding → 在 `knowflow_knowledge_memory` 中做向量相似度查询（仅向量匹配，不经过 RRF/重排）
+1. 用户问题做 embedding → 在 `knowflow_knowledge_memory` 中做向量相似度查询（仅向量匹配，不经过 RRF/重排），取 top-3
 2. 命中（超过 `similarity_threshold`）→ 用 XML 标签包裹，拼接入 system prompt
 
 查询逻辑封装在 `KnowledgeMemoryService` 中，`@dynamic_prompt` 通过 `request.runtime.context` 访问。
 
 ### 级联删除
 
-知识库更新时（`IndexingService` 执行 re-index），级联删除受影响的知识记忆：
+级联删除作为 re-index 流程的内置步骤，与索引重建一起作为原子操作完成：
 
-1. 索引更新时产出 `affected_chunk_ids`（被替换/删除的 chunk 列表）
+1. `IndexingService` 执行 re-index，产出 `affected_chunk_ids`（被替换/删除的 chunk 列表）
 2. 查询 `knowflow_knowledge_memory` 中 `metadata.chunk_ids` 包含任一 `affected_chunk_ids` 的记忆
 3. 删除对应记忆
+4. re-index + 记忆清理全部完成后，才将新索引标记为生效，避免查询命中已失效的记忆
 
 ## 12. 配置
+
+### YAML 配置
 
 ```yaml
 # configs/config.yaml 新增
@@ -467,8 +486,34 @@ agentic_rag:
   knowledge_memory:
     enabled: true
     similarity_threshold: 0.85   # 向量相似度阈值
+    memory_top_k: 3              # 每次查询最多注入的记忆条数
     min_chunk_count: 2           # 最少引用 chunk 数才沉淀
 ```
+
+### Python 配置类
+
+```python
+class KnowledgeMemoryConfig(ConfigModel):
+    enabled: bool = True
+    similarity_threshold: float = Field(default=0.85, gt=0.0, le=1.0)
+    memory_top_k: int = Field(default=3, ge=1, le=10)
+    min_chunk_count: int = Field(default=2, ge=1)
+
+
+class AgenticModelConfig(ConfigModel):
+    """轻量模型配置 — 仅 provider + model，不需要 prompt_id / context_window。"""
+    provider: str
+    model: str
+
+
+class AgenticRAGConfig(ConfigModel):
+    enabled: bool = True
+    max_rounds: int = Field(default=3, ge=1, le=10)
+    model: AgenticModelConfig
+    knowledge_memory: KnowledgeMemoryConfig = Field(default_factory=KnowledgeMemoryConfig)
+```
+
+> 使用 `AgenticModelConfig` 而非现有 `LLMConfig`：`LLMConfig` 要求 `prompt_id` 和 `context_window`，但 agentic RAG 的 system prompt 由 `@dynamic_prompt` 动态生成，无需模板 ID。
 
 ## 13. 验证计划
 
