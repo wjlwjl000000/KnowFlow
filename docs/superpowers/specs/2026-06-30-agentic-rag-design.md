@@ -49,8 +49,9 @@ src/knowflow/agentic_rag/
 ├── __init__.py
 ├── service.py          # AgenticRAGService — create_agent 封装
 ├── tools.py            # search_knowledge_base + write_answer
-├── middleware.py        # @dynamic_prompt 草稿记忆注入
+├── middleware.py        # @dynamic_prompt 草稿记忆注入 + Knowledge Memory 注入
 ├── models.py            # KnowFlowAgentState, FinalAnswer
+├── knowledge_memory.py  # KnowledgeMemoryService — 长期知识记忆
 └── prompts.py           # 静态 system prompt 模板
 ```
 
@@ -60,9 +61,13 @@ src/knowflow/agentic_rag/
 Ask API → AgenticRAGService (新增)
               ├── create_agent (LangChain 1.0)
               ├── @dynamic_prompt middleware (新增)
+              │     ├── 草稿记忆注入
+              │     └── Knowledge Memory 注入
               ├── search_knowledge_base tool (新增)
               │     └── RetrievalService.retrieve_async() (不变)
-              └── write_answer tool (新增)
+              ├── write_answer tool (新增)
+              └── KnowledgeMemoryService (新增)
+                    └── 独立 Chroma collection: knowflow_knowledge_memory
 
 RuntimeRAGService (不变，继续服务 Evaluation pipeline)
 ```
@@ -72,12 +77,14 @@ RuntimeRAGService (不变，继续服务 Evaluation pipeline)
 | 组件 | 技术 | 说明 |
 |---|---|---|
 | Agent 编排 | `langchain.agents.create_agent` | LangChain 1.0 统一入口，内置基于 LangGraph 的 agentic loop |
-| 动态提示词 | `@dynamic_prompt` middleware | `before_model` 钩子，每轮调用前动态拼接草稿记忆 |
+| 动态提示词 | `@dynamic_prompt` middleware | `before_model` 钩子，每轮调用前动态拼接草稿记忆 + 知识记忆 |
 | 状态管理 | 自定义 `AgentState` | `state_schema=KnowFlowAgentState`，`sub_queries` + `mastered_info` |
 | Tool 状态更新 | `ToolRuntime` + `Command` | 工具通过 `Command(update={...})` 修改状态 |
 | 结构化输出 | `response_format=FinalAnswer` | Pydantic 约束 LLM 最终输出 |
 | 并发检索 | `asyncio.gather` | 多个子问题并发调用 `RetrievalService.retrieve_async()` |
 | 去重 | tool 内部字符串匹配 | `sub_queries` 已存在则跳过 |
+| 知识记忆 | 独立 Chroma collection | 向量相似度查询（仅 embedding 匹配，不经过 RRF/重排） |
+| 级联删除 | `chunk_ids` 回溯 | 知识库更新时按 chunk_id 级联失效记忆 |
 
 ## 4. 数据模型
 
@@ -126,12 +133,18 @@ def inject_draft_memory(request):
     state = request.state           # KnowFlowAgentState
     rounds = request.runtime.context.get("round", 0)
     max_rounds = request.runtime.context.get("max_rounds", 3)
+    question = request.runtime.context.get("question", "")
 
     # 拼接草稿记忆
     result = base + "\n\n" + _format_draft_memory(
         state.get("sub_queries", []),
         state.get("mastered_info", []),
     )
+
+    # 查询 Knowledge Memory，命中则注入
+    memories = _query_knowledge_memory(question)
+    if memories:
+        result += "\n\n" + _format_memories_xml(memories)
 
     # 达到阈值时拼接终止提示
     if rounds >= max_rounds:
@@ -149,7 +162,7 @@ _EXIT_PROMPT = """
 生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。"""
 ```
 
-每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后拼接草稿记忆表格。
+每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后按顺序拼接：草稿记忆 → Knowledge Memory → 终止提示（如触发）。
 
 ### 草稿记忆格式
 
@@ -161,6 +174,19 @@ _EXIT_PROMPT = """
 | 0 | 差旅报销金额上限是多少？ | 国内差旅住宿上限500元/晚，一线城市700元/晚。[待查证：交通费报销标准] |
 | 1 | 超出上限需要谁审批？ | 无法回答此问题：知识库中未找到审批人相关信息，无法进一步拆分 |
 | 2 | 超额审批流程 | 超额需部门总监审批，超过2倍需副总审批 |
+```
+
+### Knowledge Memory 注入格式
+
+```xml
+<knowledge_memories>
+  <memory similarity="0.94">
+    <question>公司差旅报销上限是多少？超出谁来批？</question>
+    <answerable>根据公司差旅制度，住宿标准为...</answerable>
+    <unanswerable>None</unanswerable>
+    <sources>[差旅报销制度 v1] 第3.2条: ...</sources>
+  </memory>
+</knowledge_memories>
 ```
 
 ## 6. Tools
@@ -192,10 +218,10 @@ _EXIT_PROMPT = """
 
 ### 规则 1：部分证据写入 + 缺口标注
 
-LLM 在 `write_answer` 的 `content` 中自然语言标注缺口：
+LLM 在 `write_answer` 的 `answer` 中自然语言标注缺口：
 
 ```
-write_answer(0, "住宿500元/晚，一线城市700元/晚。[待查证：交通费报销标准是否与住宿标准一致]")
+write_answer(indexes=[0], answers=["住宿500元/晚，一线城市700元/晚。[待查证：交通费报销标准是否与住宿标准一致]"])
 ```
 
 ### 规则 2：重复检索拦截
@@ -207,7 +233,7 @@ write_answer(0, "住宿500元/晚，一线城市700元/晚。[待查证：交通
 当问题已检索过、chunk 无法回答、也无法进一步拆分时，LLM 写入：
 
 ```
-write_answer(1, "无法回答此问题：知识库中未找到审批人相关信息，该问题无法进一步拆分")
+write_answer(indexes=[1], answers=["无法回答此问题：知识库中未找到审批人相关信息，该问题无法进一步拆分"])
 ```
 
 ## 8. 静态 System Prompt
@@ -236,7 +262,6 @@ write_answer(1, "无法回答此问题：知识库中未找到审批人相关信
 - 即使用户问题无法完整回答，也必须告知当前掌握的证据
 - 能回答的部分给出明确答案，不能回答的部分如实说明无证据
 - 若存在知识库可能支持的相似问题，可在末尾提及供用户参考
-- 最终回答格式由 response_format 约束，无需在 prompt 中重复
 
 # 终止规则
 - 当 system prompt 中出现"检索轮数已达上限"提示时，必须立即基于当前掌握的信息生成最终回答，不得再进行检索或写入操作
@@ -267,14 +292,13 @@ Round 1:
   LLM → search_knowledge_base(["差旅报销金额上限", "超出差旅上限审批人"])
   Tool → state: sub_queries=添加2项, mastered_info=添加2个[待查证]
   Tool → 并发检索原始 chunk，返回结构化结果
-  LLM → write_answer(0, "住宿500元/晚，一线700元。[待查证：交通费报销标准]")
-  LLM → write_answer(1, "部门总监审批，超过2倍需副总审批。")
+  LLM → write_answer([0,1], ["住宿500元/晚，一线700元。[待查证：交通费报销标准]", "部门总监审批，超过2倍需副总审批。"])
 
 Round 2:
   LLM → search_knowledge_base(["差旅交通费报销标准"])
   Tool → state: sub_queries=追加1项, mastered_info=追加[待查证]
   Tool → 去重通过，检索，返回 chunk
-  LLM → write_answer(0, "住宿500元/晚，一线700元；交通费实报实销，高铁二等座。")
+  LLM → write_answer([0], ["住宿500元/晚，一线700元；交通费实报实销，高铁二等座。"])
   LLM → 全部完成 →
 
 输出:
@@ -283,21 +307,71 @@ Round 2:
     unanswerable=None
     sources=["[差旅报销制度 v1] 第3.2条...", "[差旅报销制度 v1] 第4.1条..."]
   )
+
+沉淀: len(sources)=2 >= 2 → 写入 Knowledge Memory
 ```
 
-## 11. 配置
+## 11. Knowledge Memory（长期知识记忆）
+
+以用户一次完整提问为单位，将跨 chunk 推理结果沉淀为长期知识记忆，供后续提问复用。
+
+### 沉淀条件
+
+- 该次回答引用了 **≥ 2 个 chunk**，过滤单 chunk 即可回答的简单问题
+- 由 `AgenticRAGService` 在 Agent 返回后判断：`len(sources) >= 2`
+
+### 存储结构
+
+```
+独立 Chroma collection: knowflow_knowledge_memory
+  与主检索索引隔离，仅用于长期知识记忆的向量匹配
+
+每条记忆:
+  id: 唯一标识
+  document: 原始用户问题（作为 embedding 输入）
+  embedding: 问题文本的向量
+  metadata:
+    answerable: str       # 可直接回答的部分
+    unanswerable: str | None
+    sources: list[str]    # 证据来源
+    chunk_ids: list[str]  # 引用的 chunk 唯一标识（用于级联删除）
+    created_at: datetime
+```
+
+### 记忆查询与注入
+
+每次新提问时，`@dynamic_prompt` 查询 Knowledge Memory：
+
+1. 用户问题做 embedding → 在 `knowflow_knowledge_memory` 中做向量相似度查询（仅向量匹配，不经过 RRF/重排）
+2. 命中（超过 `similarity_threshold`）→ 用 XML 标签包裹，拼接入 system prompt
+
+查询逻辑封装在 `KnowledgeMemoryService` 中，`@dynamic_prompt` 通过 `request.runtime.context` 访问。
+
+### 级联删除
+
+知识库更新时（`IndexingService` 执行 re-index），级联删除受影响的知识记忆：
+
+1. 索引更新时产出 `affected_chunk_ids`（被替换/删除的 chunk 列表）
+2. 查询 `knowflow_knowledge_memory` 中 `metadata.chunk_ids` 包含任一 `affected_chunk_ids` 的记忆
+3. 删除对应记忆
+
+## 12. 配置
 
 ```yaml
 # configs/config.yaml 新增
 agentic_rag:
   enabled: true
-  max_rounds: 3           # 安全阀，超时强制结束
+  max_rounds: 3
   model:
     provider: openai
     model: claude-sonnet-4-6
+  knowledge_memory:
+    enabled: true
+    similarity_threshold: 0.85   # 向量相似度阈值
+    min_chunk_count: 2           # 最少引用 chunk 数才沉淀
 ```
 
-## 12. 验证计划
+## 13. 验证计划
 
 1. **单轮简单问题**: 拆解 1-2 个子问题，一轮完成，验证 FinalAnswer 正确
 2. **多轮复杂问题**: 验证缺口检测 → 补充检索 → write_answer 循环
@@ -305,8 +379,11 @@ agentic_rag:
 4. **完全无证据**: 知识库无相关内容时，unanswerable 正确填充
 5. **部分可回答**: 混合场景（如"我是谁？他又是谁？"），answerable 回答知道的，unanswerable 标注无证据的
 6. **与现有系统兼容**: Evaluation pipeline 仍使用 RuntimeRAGService，不受影响
+7. **Knowledge Memory 沉淀**: ≥2 个 chunk 的回答正确写入，单 chunk 回答正确跳过
+8. **Knowledge Memory 复用**: 相似问题命中缓存，@dynamic_prompt 正确注入记忆 XML
+9. **级联删除**: 知识库更新后，受影响 chunk 的记忆被级联删除
 
-## 13. 文件变更清单
+## 14. 文件变更清单
 
 ### 新增文件
 - `src/knowflow/agentic_rag/__init__.py`
@@ -315,10 +392,11 @@ agentic_rag:
 - `src/knowflow/agentic_rag/middleware.py`
 - `src/knowflow/agentic_rag/models.py`
 - `src/knowflow/agentic_rag/prompts.py`
+- `src/knowflow/agentic_rag/knowledge_memory.py`
 - `configs/prompts/agentic_system.md`
 
 ### 修改文件
-- `src/knowflow/config.py` — 新增 `AgenticRAGConfig`
+- `src/knowflow/config.py` — 新增 `AgenticRAGConfig`、`KnowledgeMemoryConfig`
 - `configs/config.yaml` — 新增 `agentic_rag` 配置项
 - `docs/ARCHITECTURE.md` — 更新架构图
 
