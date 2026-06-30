@@ -37,7 +37,8 @@ Question → [可选:Query Rewriting] → Retrieval(4种策略) → Top-N Contex
        ├─ LLM 查看草稿记忆中的缺口
        │   ├─ 缺口可拆解 → 继续循环（已查问题自动去重）
        │   ├─ 缺口不可拆解 → 标注"无法回答"
-       │   └─ 全部完成 → 生成最终回答
+       │   └─ 全部子问题已有结果（明确有证据或无证据）→ 生成最终回答
+       ├─ 达到 max_rounds 时 @dynamic_prompt 拼接结束提示，要求 Agent 优雅退出
        └─ 输出 FinalAnswer（answerable + unanswerable + sources）
 ```
 
@@ -123,12 +124,29 @@ from langchain.agents.middleware import dynamic_prompt
 def inject_draft_memory(request):
     base = request.system_prompt    # create_agent 时传入的静态 prompt
     state = request.state           # KnowFlowAgentState
+    rounds = request.runtime.context.get("round", 0)
+    max_rounds = request.runtime.context.get("max_rounds", 3)
 
-    draft = _format_draft_memory(
+    # 拼接草稿记忆
+    result = base + "\n\n" + _format_draft_memory(
         state.get("sub_queries", []),
         state.get("mastered_info", []),
     )
-    return base + "\n\n" + draft
+
+    # 达到阈值时拼接终止提示
+    if rounds >= max_rounds:
+        result += _EXIT_PROMPT
+
+    return result
+
+_EXIT_PROMPT = """
+
+---
+
+## ⚠️ 检索轮数已达上限
+
+你已用完配置允许的最大检索轮数。请**立即**基于当前草稿记忆中的掌握信息，
+生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。"""
 ```
 
 每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后拼接草稿记忆表格。
@@ -162,13 +180,13 @@ def inject_draft_memory(request):
 
 ### write_answer
 
-- **参数**: `index: int`, `content: str`
-- **职责**: 将 LLM 对单个子问题的分析结果写入 `mastered_info[index]`
+- **参数**: `indexes: list[int]`, `answers: list[str]`
+- **职责**: 将 LLM 对多个子问题的分析结果批量写入 `mastered_info`，`indexes[i]` ↔ `answers[i]` 一一对应
 - **写入规则**:
   - chunk 足够 → 写出完整答案
   - 部分信息 → 写已知部分，末尾用 `[待查证: XXX]` 标注具体缺口
   - 无信息且无法拆分 → 写 `"无法回答此问题：<原因>"`
-- **每次调用只写一个子问题**
+- **批量写入减少循环轮次**
 
 ## 7. 三条核心规则
 
@@ -211,23 +229,18 @@ write_answer(1, "无法回答此问题：知识库中未找到审批人相关信
 4. 查看草稿记忆中的缺口：
    a. 可拆解为新子问题 → 回到步骤2
    b. 无法拆解 → write_answer 标注"无法回答此问题：<原因>"
-   c. 全部子问题已掌握或结案 → 进入步骤5
+   c. 全部子问题已有结果（明确有证据或无证据）→ 进入步骤5
 5. 生成最终回答
 
 # 部分回答规则
 - 即使用户问题无法完整回答，也必须告知当前掌握的证据
 - 能回答的部分给出明确答案，不能回答的部分如实说明无证据
 - 若存在知识库可能支持的相似问题，可在末尾提及供用户参考
+- 最终回答格式由 response_format 约束，无需在 prompt 中重复
 
-# 最终回答格式
-## 可直接回答
-<基于已掌握证据的回答正文>
-
-## 无法回答的部分（如有）
-- 子问题X: 当前知识库中未找到相关证据，无法回答
-
-## 证据来源
-- [文档标题] 原文引用...
+# 终止规则
+- 当 system prompt 中出现"检索轮数已达上限"提示时，必须立即基于当前掌握的信息生成最终回答，不得再进行检索或写入操作
+- 收到该提示后，即使存在未解决的待查证项也应优雅退出，如实告知用户当前掌握情况和无法回答的部分
 ```
 
 ## 9. create_agent 组装
