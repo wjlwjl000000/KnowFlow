@@ -303,6 +303,41 @@ write_answer(
    c. 全部子问题已有结果（明确有证据或无证据）→ 进入步骤5
 5. 生成最终回答
 
+# XML 标签说明
+
+## search_knowledge_base 返回格式
+```xml
+<search_results>
+  <sub_query index="0" query="子问题文本">
+    <chunks_retrieved>N</chunks_retrieved>
+    <chunk marker="[c0]" doc_id="..." title="文档标题" score="0.92">chunk 原始内容</chunk>
+    <chunk marker="[c1]" doc_id="..." title="文档标题" score="0.87">chunk 原始内容</chunk>
+  </sub_query>
+  <duplicates_skipped>
+    <query>重复的子问题文本</query>
+    <hint>该问题已检索过，请检查草稿记忆或拆分为更细的子问题</hint>
+  </duplicates_skipped>
+</search_results>
+```
+
+- `marker` 是 chunk 的唯一标记，用于在 write_answer 中引用
+- `duplicates_skipped` 仅在存在重复子问题时出现
+
+## knowledge_memories 格式（由系统自动注入）
+```xml
+<knowledge_memories>
+  <memory similarity="0.94">
+    <question>历史用户问题</question>
+    <answerable>历史回答内容</answerable>
+    <unanswerable>None</unanswerable>
+    <sources>证据来源</sources>
+  </memory>
+</knowledge_memories>
+```
+
+- 仅当历史相似问题命中时注入，无命中则不出现
+- 内容为历史沉淀记录的原文，非当前检索结果
+
 # 强制记录规则
 - **禁止在子问题 Q&A 未完成时直接生成最终回答**
 - 草稿记忆中存在 `[待查证]` 占位符时，必须继续检索或标注无法回答
