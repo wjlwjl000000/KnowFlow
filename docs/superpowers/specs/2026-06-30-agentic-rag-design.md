@@ -1,0 +1,316 @@
+# Agentic RAG 流水线优化设计
+
+Status: Draft
+Last Updated: 2026-06-30
+Owner: KnowFlow
+
+## 1. 背景与动机
+
+### 当前问题
+
+当前 RAG 流水线为一次性检索-生成模式：
+
+```
+Question → [可选:Query Rewriting] → Retrieval(4种策略) → Top-N Context → LLM判断 → Answer
+```
+
+在以下场景效果不佳：
+- 用户问题包含多个子问题时，单次检索难以覆盖全部证据
+- 跨 chunk 的信息整合能力不足
+- 系统缺乏可解释的推理链，亮点不足
+
+### 优化目标
+
+将流水线从"一次性检索-生成"升级为"Agentic 证据驱动的迭代研究"模式，让 LLM 像人类研究员一样：自主拆解问题 → 检索证据 → 记录发现 → 发现缺口 → 补充检索 → 最终回答。
+
+## 2. 核心设计
+
+### 流水线变换
+
+```
+旧: Question → Retrieval → Top-N → LLM判断 → Answer
+
+新: Question → Agentic Loop:
+       ├─ LLM 假设性自问，拆解子问题
+       ├─ search_knowledge_base: 并发检索原始 chunk（不经过 LLM 生成）
+       ├─ write_answer: LLM 分析 chunk 后逐个记录掌握情况
+       ├─ LLM 查看草稿记忆中的缺口
+       │   ├─ 缺口可拆解 → 继续循环（已查问题自动去重）
+       │   ├─ 缺口不可拆解 → 标注"无法回答"
+       │   └─ 全部完成 → 生成最终回答
+       └─ 输出 FinalAnswer（answerable + unanswerable + sources）
+```
+
+### 模块结构
+
+```
+src/knowflow/agentic_rag/
+├── __init__.py
+├── service.py          # AgenticRAGService — create_agent 封装
+├── tools.py            # search_knowledge_base + write_answer
+├── middleware.py        # @dynamic_prompt 草稿记忆注入
+├── models.py            # KnowFlowAgentState, FinalAnswer
+└── prompts.py           # 静态 system prompt 模板
+```
+
+### 与现有模块的关系
+
+```text
+Ask API → AgenticRAGService (新增)
+              ├── create_agent (LangChain 1.0)
+              ├── @dynamic_prompt middleware (新增)
+              ├── search_knowledge_base tool (新增)
+              │     └── RetrievalService.retrieve_async() (不变)
+              └── write_answer tool (新增)
+
+RuntimeRAGService (不变，继续服务 Evaluation pipeline)
+```
+
+## 3. 技术栈
+
+| 组件 | 技术 | 说明 |
+|---|---|---|
+| Agent 编排 | `langchain.agents.create_agent` | LangChain 1.0 统一入口，内置基于 LangGraph 的 agentic loop |
+| 动态提示词 | `@dynamic_prompt` middleware | `before_model` 钩子，每轮调用前动态拼接草稿记忆 |
+| 状态管理 | 自定义 `AgentState` | `state_schema=KnowFlowAgentState`，`sub_queries` + `mastered_info` |
+| Tool 状态更新 | `ToolRuntime` + `Command` | 工具通过 `Command(update={...})` 修改状态 |
+| 结构化输出 | `response_format=FinalAnswer` | Pydantic 约束 LLM 最终输出 |
+| 并发检索 | `asyncio.gather` | 多个子问题并发调用 `RetrievalService.retrieve_async()` |
+| 去重 | tool 内部字符串匹配 | `sub_queries` 已存在则跳过 |
+
+## 4. 数据模型
+
+### KnowFlowAgentState（内部状态）
+
+```python
+from langchain.agents import AgentState
+
+class KnowFlowAgentState(AgentState):
+    sub_queries: list[str]       # 累积所有子问题
+    mastered_info: list[str]     # 累积掌握信息（下标与 sub_queries 一一对应）
+```
+
+- `sub_queries[i]` ↔ `mastered_info[i]` 通过下标映射
+- 初始为空列表
+- 新子问题追加时，`mastered_info` 对应位置填入 `"[待查证]"` 占位
+- `write_answer` 用实际内容替换占位符
+
+### FinalAnswer（LLM 输出）
+
+```python
+from pydantic import BaseModel, Field
+
+class FinalAnswer(BaseModel):
+    answerable: str = Field(
+        description="基于已掌握证据可以直接回答的部分。若完全无法回答，写'当前知识库无法回答此问题'"
+    )
+    unanswerable: str | None = Field(
+        default=None,
+        description="无法回答的部分及原因。若所有子问题均可回答，填 None"
+    )
+    sources: list[str] = Field(
+        default_factory=list,
+        description="证据来源列表，每项格式：'[文档标题] 原文引用内容'"
+    )
+```
+
+## 5. 中间件：@dynamic_prompt
+
+```python
+from langchain.agents.middleware import dynamic_prompt
+
+@dynamic_prompt
+def inject_draft_memory(request):
+    base = request.system_prompt    # create_agent 时传入的静态 prompt
+    state = request.state           # KnowFlowAgentState
+
+    draft = _format_draft_memory(
+        state.get("sub_queries", []),
+        state.get("mastered_info", []),
+    )
+    return base + "\n\n" + draft
+```
+
+每次 LLM 调用前触发，`request.system_prompt` 获取静态 prompt 后拼接草稿记忆表格。
+
+### 草稿记忆格式
+
+```markdown
+## 草稿记忆
+
+| # | 子问题 | 掌握情况 |
+|---|--------|---------|
+| 0 | 差旅报销金额上限是多少？ | 国内差旅住宿上限500元/晚，一线城市700元/晚。[待查证：交通费报销标准] |
+| 1 | 超出上限需要谁审批？ | 无法回答此问题：知识库中未找到审批人相关信息，无法进一步拆分 |
+| 2 | 超额审批流程 | 超额需部门总监审批，超过2倍需副总审批 |
+```
+
+## 6. Tools
+
+### search_knowledge_base
+
+- **参数**: `sub_queries: list[str]`
+- **内部流程**:
+  1. 从 `KnowFlowAgentState` 读取当前 `sub_queries`，计算起始偏移
+  2. 去重：已存在于 `sub_queries` 中的跳过，重复项单独告知 LLM
+  3. 追加新子问题到 `sub_queries`，对应 `mastered_info` 写入 `"[待查证]"` 占位
+  4. `asyncio.gather` 并发调用 `RetrievalService.retrieve_async()`，不经过 LLM 生成
+  5. 返回结构化原始 chunk（按子问题分组，含 doc_id、title、score、chunk 内容）
+  6. 通过 `Command(update={...})` 更新状态
+
+- **返回格式**: 按子问题分组的 XML，每个子问题包含 `chunks_retrieved` 和 chunk 列表。重复项在 `duplicates_skipped` 区块提示，引导 LLM 拆分或检查已有记录。
+
+### write_answer
+
+- **参数**: `index: int`, `content: str`
+- **职责**: 将 LLM 对单个子问题的分析结果写入 `mastered_info[index]`
+- **写入规则**:
+  - chunk 足够 → 写出完整答案
+  - 部分信息 → 写已知部分，末尾用 `[待查证: XXX]` 标注具体缺口
+  - 无信息且无法拆分 → 写 `"无法回答此问题：<原因>"`
+- **每次调用只写一个子问题**
+
+## 7. 三条核心规则
+
+### 规则 1：部分证据写入 + 缺口标注
+
+LLM 在 `write_answer` 的 `content` 中自然语言标注缺口：
+
+```
+write_answer(0, "住宿500元/晚，一线城市700元/晚。[待查证：交通费报销标准是否与住宿标准一致]")
+```
+
+### 规则 2：重复检索拦截
+
+`search_knowledge_base` 内部做字符串匹配去重，已存在于 `sub_queries` 的子问题拒绝检索。返回结果中通过 `duplicates_skipped` 区块提示 LLM 检查已有记录或拆分问题。
+
+### 规则 3：无法拆解时标注
+
+当问题已检索过、chunk 无法回答、也无法进一步拆分时，LLM 写入：
+
+```
+write_answer(1, "无法回答此问题：知识库中未找到审批人相关信息，该问题无法进一步拆分")
+```
+
+## 8. 静态 System Prompt
+
+```markdown
+# Role
+你是 KnowFlow 企业知识库的智能研究助手。你的任务是通过假设性自问、
+检索证据、记录发现、迭代补全缺口，最终基于掌握的证据如实回答用户问题。
+
+# Evidence Boundary
+- 你只能依据检索到的 chunk 内容进行判断和回答
+- 不得使用外部知识、常识补全、未经检索支持的推测
+- 不得将检索结果中没有明确给出的信息写入回答
+
+# Workflow
+1. 拆解用户问题为子问题列表：要完整回答，我需要知道哪些信息？
+2. 调用 search_knowledge_base 检索
+3. 逐个分析检索结果，调用 write_answer 记录掌握情况
+4. 查看草稿记忆中的缺口：
+   a. 可拆解为新子问题 → 回到步骤2
+   b. 无法拆解 → write_answer 标注"无法回答此问题：<原因>"
+   c. 全部子问题已掌握或结案 → 进入步骤5
+5. 生成最终回答
+
+# 部分回答规则
+- 即使用户问题无法完整回答，也必须告知当前掌握的证据
+- 能回答的部分给出明确答案，不能回答的部分如实说明无证据
+- 若存在知识库可能支持的相似问题，可在末尾提及供用户参考
+
+# 最终回答格式
+## 可直接回答
+<基于已掌握证据的回答正文>
+
+## 无法回答的部分（如有）
+- 子问题X: 当前知识库中未找到相关证据，无法回答
+
+## 证据来源
+- [文档标题] 原文引用...
+```
+
+## 9. create_agent 组装
+
+```python
+from langchain.agents import create_agent
+
+self._agent = create_agent(
+    model=config.model,
+    tools=[search_knowledge_base, write_answer],
+    system_prompt=STATIC_PROMPT,
+    state_schema=KnowFlowAgentState,
+    middleware=[inject_draft_memory],
+    response_format=FinalAnswer,
+)
+```
+
+## 10. 完整调用示例
+
+```
+用户: "公司差旅报销上限是多少？超出谁来批？"
+
+Round 1:
+  LLM → search_knowledge_base(["差旅报销金额上限", "超出差旅上限审批人"])
+  Tool → state: sub_queries=添加2项, mastered_info=添加2个[待查证]
+  Tool → 并发检索原始 chunk，返回结构化结果
+  LLM → write_answer(0, "住宿500元/晚，一线700元。[待查证：交通费报销标准]")
+  LLM → write_answer(1, "部门总监审批，超过2倍需副总审批。")
+
+Round 2:
+  LLM → search_knowledge_base(["差旅交通费报销标准"])
+  Tool → state: sub_queries=追加1项, mastered_info=追加[待查证]
+  Tool → 去重通过，检索，返回 chunk
+  LLM → write_answer(0, "住宿500元/晚，一线700元；交通费实报实销，高铁二等座。")
+  LLM → 全部完成 →
+
+输出:
+  FinalAnswer(
+    answerable="根据公司差旅制度，住宿标准为...交通费实报实销..."
+    unanswerable=None
+    sources=["[差旅报销制度 v1] 第3.2条...", "[差旅报销制度 v1] 第4.1条..."]
+  )
+```
+
+## 11. 配置
+
+```yaml
+# configs/config.yaml 新增
+agentic_rag:
+  enabled: true
+  max_rounds: 3           # 安全阀，超时强制结束
+  model:
+    provider: openai
+    model: claude-sonnet-4-6
+```
+
+## 12. 验证计划
+
+1. **单轮简单问题**: 拆解 1-2 个子问题，一轮完成，验证 FinalAnswer 正确
+2. **多轮复杂问题**: 验证缺口检测 → 补充检索 → write_answer 循环
+3. **去重拦截**: 相同子问题二次检索被拒绝
+4. **完全无证据**: 知识库无相关内容时，unanswerable 正确填充
+5. **部分可回答**: 混合场景（如"我是谁？他又是谁？"），answerable 回答知道的，unanswerable 标注无证据的
+6. **与现有系统兼容**: Evaluation pipeline 仍使用 RuntimeRAGService，不受影响
+
+## 13. 文件变更清单
+
+### 新增文件
+- `src/knowflow/agentic_rag/__init__.py`
+- `src/knowflow/agentic_rag/service.py`
+- `src/knowflow/agentic_rag/tools.py`
+- `src/knowflow/agentic_rag/middleware.py`
+- `src/knowflow/agentic_rag/models.py`
+- `src/knowflow/agentic_rag/prompts.py`
+- `configs/prompts/agentic_system.md`
+
+### 修改文件
+- `src/knowflow/config.py` — 新增 `AgenticRAGConfig`
+- `configs/config.yaml` — 新增 `agentic_rag` 配置项
+- `docs/ARCHITECTURE.md` — 更新架构图
+
+### 不变文件
+- `src/knowflow/runtime/` — 全部不变
+- `src/knowflow/retrieval/` — 全部不变
+- `src/knowflow/evaluation/` — 全部不变
+- `src/knowflow/ask/` — 适配（后续实现规划阶段确定）
