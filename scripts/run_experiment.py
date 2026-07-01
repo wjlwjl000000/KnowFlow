@@ -271,7 +271,7 @@ def main(mode: str = "runtime_rag") -> None:
         base_url_env="DEEPSEEK_BASE_URL",
     )
 
-    evaluator_set = cfg.evaluation.evaluator_sets.get(mode, [])
+    evaluator_set = cfg.evaluation.evaluator_sets[mode]
     evaluators = []
     for name in evaluator_set:
         if name in EVALUATOR_REGISTRY:
@@ -280,14 +280,20 @@ def main(mode: str = "runtime_rag") -> None:
         else:
             print(f"  Warning: unknown evaluator '{name}' — skipping")
 
-    print(f"  Evaluators: {evaluator_set}")
+    print(f"  Mode: {mode}  Evaluators: {evaluator_set}")
+
+    mode_labels = {
+        "runtime_rag": ("Runtime RAG 单线检索", "KnowFlow Runtime RAG pipeline evaluation"),
+        "agentic_rag": ("Agentic RAG 多线推理", "KnowFlow Agentic RAG pipeline evaluation"),
+    }
+    exp_name, exp_desc = mode_labels.get(mode, (f"KnowFlow {mode}", f"KnowFlow {mode} evaluation"))
 
     experiment = client.experiments.run_experiment(
         dataset=dataset,
         task=task,
         evaluators=evaluators,
-        experiment_name="单重写+重排",
-        experiment_description="Ragas evaluation of KnowFlow v1 RAG pipeline",
+        experiment_name=exp_name,
+        experiment_description=exp_desc,
     )
     exp_id = experiment.get("id", "unknown") if isinstance(experiment, dict) else getattr(experiment, "id", "unknown")
     print(f"\nExperiment completed: {exp_id}")
@@ -295,4 +301,11 @@ def main(mode: str = "runtime_rag") -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description="Run KnowFlow evaluation experiment")
+    parser.add_argument(
+        "--mode", choices=["runtime_rag", "agentic_rag"], default="runtime_rag",
+        help="Evaluation mode (default: runtime_rag)",
+    )
+    args = parser.parse_args()
+    main(mode=args.mode)
