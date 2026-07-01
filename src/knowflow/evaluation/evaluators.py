@@ -12,8 +12,8 @@ MetricFactory = Callable[[], Any]
 
 
 def _context_contents(output: dict[str, Any]) -> list[str]:
-    # AgenticRAG path: sources is already raw content string list
-    if "sources" in output and output["sources"]:
+    # AgenticRAG path: sources already contains raw content strings
+    if output.get("sources") is not None:
         return output["sources"]
     # RuntimeRAG path (existing logic)
     return [context["content"] for context in output["selected_context"]]

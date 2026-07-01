@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from knowflow.evaluation.evaluators import (
     context_precision_evaluator,
     context_recall_evaluator,
@@ -88,6 +90,36 @@ def test_factual_correctness_evaluator_returns_float() -> None:
         "response": "每天 500 元。",
         "reference": "每天 500 元。",
     }]
+
+
+def test_factual_correctness_evaluator_handles_missing_reference() -> None:
+    metric = FakeMetric()
+
+    with pytest.raises(KeyError):
+        factual_correctness_evaluator(
+            INPUT, OUTPUT, {}, metric_factory=lambda: metric
+        )
+
+
+def test_context_contents_uses_sources_when_present() -> None:
+    from knowflow.evaluation.evaluators import _context_contents
+
+    result = _context_contents({"sources": ["原文内容1", "原文内容2"]})
+    assert result == ["原文内容1", "原文内容2"]
+
+
+def test_context_contents_returns_empty_when_sources_is_empty_list() -> None:
+    from knowflow.evaluation.evaluators import _context_contents
+
+    result = _context_contents({"sources": []})
+    assert result == []
+
+
+def test_context_contents_falls_back_to_selected_context() -> None:
+    from knowflow.evaluation.evaluators import _context_contents
+
+    result = _context_contents({"selected_context": [{"content": "检索内容"}]})
+    assert result == ["检索内容"]
 
 
 def test_context_precision_evaluator_uses_reference_answer() -> None:
