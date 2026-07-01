@@ -13,6 +13,8 @@ KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与
 
 v1 MVP 已完成并归档，覆盖完整的 RAG 闭环：文档资产 -> 索引构建 -> 问答检索 -> 上下文选择 -> LLM 判断与生成 -> 后端引用 -> Phoenix Trace -> Phoenix Dataset / Experiment / Ragas Evaluation。
 
+**Agentic RAG Pipeline**（`workflow-optimization` 分支）正在开发中，将一次性检索-生成升级为 LLM 驱动的迭代研究模式：自主拆解子问题 → 检索证据 → 记录发现 → 发现缺口 → 补充检索 → 最终回答。
+
 已实现的模块：
 
 - 知识库注册表（Document Registry）：管理文档的 active/inactive 状态与元数据
@@ -22,6 +24,7 @@ v1 MVP 已完成并归档，覆盖完整的 RAG 闭环：文档资产 -> 索引�
 - Ask API：POST /api/ask + GET /api/ask/{id}/events SSE 流式推送，SQLite 状态持久化
 - Phoenix 集成：LangChain Instrumentation，Trace/Span 收集，Dataset 导入，Experiment 与 Ragas 评估
 - Vue 3 前端：Ask 单页工作台，实时 SSE 事件展示和引用卡片
+- **Agentic RAG Pipeline**（开发中）：LangChain 1.0 `create_agent` 驱动的迭代研究循环，知识记忆缓存复用，级联删除
 - **Java Gateway（Phase 1）**：Nginx + Spring Cloud Gateway 透明网关，TLS 终止、路由转发、SSE 透传，Python 零改动
 
 关键设计方向：
@@ -159,6 +162,8 @@ curl http://localhost:8000/api/ask -d '{"question":"你好"}'
 - [ARCHITECTURE](docs/ARCHITECTURE.md)：系统架构、模块划分和依赖方向
 - [Spec Index](docs/specs/00_index.md)：模块级设计文档入口
 - [Archived Implementation Plan](docs/archive/IMPLEMENTATION_PLAN_v1_MVP_COMPLETED.md)：v1 实施顺序、文件边界和验证记录
+- [Agentic RAG 设计文档](docs/superpowers/specs/2026-06-30-agentic-rag-design.md)：迭代研究式 RAG 流水线优化设计
+- [Agentic RAG 实施计划](docs/superpowers/plans/2026-06-30-agentic-rag.md)：详细实施步骤与测试清单
 - [Java Gateway 设计文档](docs/superpowers/specs/2026-06-20-java-gateway-design.md)：四阶段 Java 网关生产级部署方案
 - [Java Gateway Phase 1 实施计划](docs/superpowers/plans/2026-06-21-java-gateway-phase1.md)：Phase 1 详细实施步骤
 
@@ -189,6 +194,15 @@ KnowFlow/
     superpowers/
       specs/2026-06-20-java-gateway-design.md
       plans/2026-06-21-java-gateway-phase1.md
+  src/knowflow/
+    agentic_rag/                   # Agentic RAG Pipeline（新增）
+      __init__.py
+      models.py                    # KnowFlowAgentState, FinalAnswer
+      prompts.py                   # System prompt, format helpers
+      knowledge_memory.py          # KnowledgeMemoryService
+      tools.py                     # search_knowledge_base, write_answer
+      middleware.py                # @dynamic_prompt inject_draft_memory
+      service.py                   # AgenticRAGService
   gateway/                        # Java Gateway 项目（Phase 1）
     pom.xml
     Dockerfile.gateway

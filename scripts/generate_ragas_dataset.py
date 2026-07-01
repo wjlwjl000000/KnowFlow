@@ -20,6 +20,8 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
 from dotenv import load_dotenv
 
+import knowflow._compat  # noqa: F401  isort: skip
+
 
 @dataclass(frozen=True)
 class ModelConfig:

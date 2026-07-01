@@ -40,3 +40,25 @@ phoenix:
   project_name: knowflow-v1
 ragas:
   metrics: [faithfulness, answer_relevancy, context_precision, context_recall]
+evaluation:
+  evaluator_sets:
+    runtime_rag:
+      - faithfulness
+      - context_precision
+      - non_llm_context_recall
+      - factual_correctness
+    agentic_rag:
+      - faithfulness
+      - context_recall
+      - factual_correctness
+agentic_rag:
+  enabled: true
+  max_rounds: 3
+  model:
+    provider: openai
+    model: claude-sonnet-4-6
+  knowledge_memory:
+    enabled: true
+    similarity_threshold: 0.85
+    memory_top_k: 3
+    min_chunk_count: 2

@@ -226,7 +226,13 @@ When compacting or summarizing context, preserve:
 
 ---
 
-## 13. Completion Checklist
+## 13. Knowledge Freshness
+
+Current year is **2026**. LangChain, LlamaIndex, and other AI ecosystem libraries have evolved significantly since their 2023-2024 versions. When API/documentation knowledge may be outdated, search the web for the latest docs rather than relying on training data.
+
+---
+
+## 14. Completion Checklist
 
 Before saying the task is done, confirm:
 - The requested change is implemented.

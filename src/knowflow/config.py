@@ -71,6 +71,33 @@ class RerankerConfig(ConfigModel):
 
 
 
+class KnowledgeMemoryConfig(ConfigModel):
+    """Configuration for the long-term knowledge memory store."""
+
+    enabled: bool = True
+    similarity_threshold: float = Field(default=0.85, gt=0.0, le=1.0)
+    memory_top_k: int = Field(default=3, ge=1, le=10)
+    min_chunk_count: int = Field(default=2, ge=1)
+
+
+class AgenticModelConfig(ConfigModel):
+    """Lightweight model config for the agentic RAG agent (no prompt_id needed)."""
+
+    provider: str
+    model: str
+
+
+class AgenticRAGConfig(ConfigModel):
+    """Configuration for the agentic RAG pipeline."""
+
+    enabled: bool = True
+    max_rounds: int = Field(default=3, ge=1, le=10)
+    model: AgenticModelConfig
+    knowledge_memory: KnowledgeMemoryConfig = Field(
+        default_factory=KnowledgeMemoryConfig
+    )
+
+
 class PhoenixConfig(ConfigModel):
     endpoint: str
     project_name: str
@@ -78,6 +105,12 @@ class PhoenixConfig(ConfigModel):
 
 class RagasConfig(ConfigModel):
     metrics: list[str]
+
+
+class EvaluationConfig(ConfigModel):
+    """Per-mode evaluator set configuration for Phoenix experiments."""
+
+    evaluator_sets: dict[str, list[str]]
 
 
 class RuntimeConfig(ConfigModel):
@@ -90,8 +123,10 @@ class RuntimeConfig(ConfigModel):
     llm: LLMConfig
     query_rewriter: QueryRewriterConfig = Field(default_factory=QueryRewriterConfig)
     reranker: RerankerConfig = Field(default_factory=RerankerConfig)
+    agentic_rag: AgenticRAGConfig | None = None
     phoenix: PhoenixConfig
     ragas: RagasConfig
+    evaluation: EvaluationConfig
 
     @model_validator(mode="after")
     def validate_relationships(self) -> "RuntimeConfig":
