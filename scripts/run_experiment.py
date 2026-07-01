@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Callable, TextIO
 
 # Workaround for Windows ProactorEventLoop cleanup bug during interpreter
 # shutdown (https://bugs.python.org/issue39220).  The selector-based loop
@@ -33,22 +33,46 @@ from phoenix.client import Client
 import knowflow._compat  # noqa: F401  isort: skip
 
 from ragas.llms import llm_factory
+from ragas.metrics.collections.context_precision import ContextPrecisionWithReference
+from ragas.metrics.collections.context_recall import ContextRecall
+from ragas.metrics.collections.factual_correctness import FactualCorrectness
+from ragas.metrics.collections.faithfulness import Faithfulness
+from ragas.metrics import NonLLMContextRecall  # ragas 0.4.3: collections path not yet available
 
 from knowflow.config import load_runtime_config
 from knowflow.evaluation.evaluators import (
-    answer_relevancy_evaluator,
     context_precision_evaluator,
-    context_recall_evaluator,           # LLM-based, retained but not active
+    context_recall_evaluator,
+    factual_correctness_evaluator,
     faithfulness_evaluator,
-    non_llm_context_recall_evaluator,   # Non-LLM, active in evaluators list
+    non_llm_context_recall_evaluator,
 )
-from knowflow.evaluation.experiment import rag_task
+from knowflow.evaluation.experiment import rag_task, agentic_rag_task
 
 
 RAGAS_EVALUATOR_MAX_TOKENS = 8192
 EXPERIMENT_DATASET_LIMIT = 48
 
 EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
+
+
+EVALUATOR_REGISTRY: dict[str, Callable] = {
+    "faithfulness": lambda _fresh_llm: lambda input, output, expected, **kwargs: faithfulness_evaluator(
+        input, output, expected, metric_factory=lambda: Faithfulness(llm=_fresh_llm()), **kwargs
+    ),
+    "context_precision": lambda _fresh_llm: lambda input, output, expected, **kwargs: context_precision_evaluator(
+        input, output, expected, metric_factory=lambda: ContextPrecisionWithReference(llm=_fresh_llm()), **kwargs
+    ),
+    "context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: context_recall_evaluator(
+        input, output, expected, metric_factory=lambda: ContextRecall(llm=_fresh_llm()), **kwargs
+    ),
+    "factual_correctness": lambda _fresh_llm: lambda input, output, expected, **kwargs: factual_correctness_evaluator(
+        input, output, expected, metric_factory=lambda: FactualCorrectness(llm=_fresh_llm(), mode="recall"), **kwargs
+    ),
+    "non_llm_context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: non_llm_context_recall_evaluator(
+        input, output, expected, metric_factory=lambda: NonLLMContextRecall(), **kwargs
+    ),
+}
 
 
 def _parse_reference_contexts(value: str) -> list[str]:
@@ -123,13 +147,46 @@ def _build_rag_service():
     return build_runtime_rag(cfg), cfg
 
 
-def _make_task(runtime, rate_per_minute: int = 0):
+def _build_agentic_rag_service():
+    """Build AgenticRAGService for agentic RAG evaluation mode.
+
+    Reuses the retrieval infrastructure from the RuntimeRAGService factory,
+    then wraps it with the agentic RAG agent loop.
+    """
+    from langchain_openai import ChatOpenAI
+    from knowflow.agentic_rag.service import AgenticRAGService
+    from knowflow.config import resolve_llm_env
+
+    # Build runtime first to get retrieval infrastructure
+    runtime, cfg = _build_rag_service()
+
+    if cfg.agentic_rag is None:
+        raise ValueError("agentic_rag config section is required for agentic_rag mode")
+
+    # Build agent LLM using the agentic_rag model config
+    api_key, base_url = resolve_llm_env(cfg.llm)
+    agent_llm = ChatOpenAI(
+        model=cfg.agentic_rag.model.model,
+        api_key=api_key,
+        base_url=base_url,
+    )
+
+    service = AgenticRAGService(
+        retrieval_service=runtime._retrieval,
+        llm=agent_llm,
+        config=cfg.agentic_rag,
+        retriever_config=cfg.retriever,
+    )
+    return service, cfg
+
+
+def _make_task(service, task_func, rate_per_minute: int = 0):
     """Build the task function for Phoenix experiment.
 
     When *rate_per_minute* > 0, each call waits so that at most N calls
     happen per minute.  Thread-safe: Phoenix may run tasks concurrently.
     """
-    task_fn = lambda example_input: rag_task(example_input, runtime)
+    task_fn = lambda example_input: task_func(example_input, service)
 
     if rate_per_minute <= 0:
         return task_fn
@@ -151,15 +208,32 @@ def _make_task(runtime, rate_per_minute: int = 0):
     return rate_limited_task
 
 
-def main() -> None:
+def main(mode: str = "runtime_rag") -> None:
+    """Run a Phoenix experiment for the given evaluation mode.
+
+    *mode* determines:
+    - ``"runtime_rag"``: RuntimeRAGService + rag_task + runtime_rag evaluator set
+    - ``"agentic_rag"``: AgenticRAGService + agentic_rag_task + agentic_rag evaluator set
+    """
+    if mode not in ("runtime_rag", "agentic_rag"):
+        raise ValueError(f"Unknown mode: {mode!r}. Expected 'runtime_rag' or 'agentic_rag'")
+
     print("Loading dataset...")
     csv_path = Path("knowledge_base/evaluation_dataset.csv")
     examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
     print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
-    print("Building RAG service...")
-    runtime, cfg = _build_rag_service()
-    print(f"  LLM: {cfg.llm.provider}/{cfg.llm.model}")
+    # Build service for the selected mode
+    if mode == "agentic_rag":
+        print("Building AgenticRAG service...")
+        service, cfg = _build_agentic_rag_service()
+        task_func = agentic_rag_task
+        print(f"  Agent model: {cfg.agentic_rag.model.provider}/{cfg.agentic_rag.model.model}")
+    else:
+        print("Building RAG service...")
+        service, cfg = _build_rag_service()
+        task_func = rag_task
+        print(f"  LLM: {cfg.llm.provider}/{cfg.llm.model}")
 
     endpoint = cfg.phoenix.endpoint
     project_name = cfg.phoenix.project_name
@@ -183,93 +257,35 @@ def main() -> None:
         )
         print(f"  Dataset created: {dataset.id} ({dataset.example_count} examples)")
 
-    print(f"Running experiment (rate: {EXPERIMENT_RATE_PER_MINUTE}/min)...")
-    task = _make_task(runtime, rate_per_minute=EXPERIMENT_RATE_PER_MINUTE)
+    print(f"Running experiment (rate: {EXPERIMENT_RATE_PER_MINUTE}/min, mode: {mode})...")
+    task = _make_task(service, task_func, rate_per_minute=EXPERIMENT_RATE_PER_MINUTE)
 
-    from ragas.metrics.collections.faithfulness import Faithfulness
-    from ragas.metrics.collections.answer_relevancy import AnswerRelevancy
-    from ragas.metrics.collections.context_precision import ContextPrecisionWithReference
-    from ragas.metrics.collections.context_recall import ContextRecall
-    from ragas.metrics import NonLLMContextRecall  # ragas 0.4.3: collections path not yet available
-
+    # Build evaluators from the registry based on config's evaluator set
     # Phoenix runs evaluations concurrently in a thread pool.  Ragas .score()
     # internally calls asyncio.run(ascore()) which triggers agenerate() on the
-    # LLM.  Create fresh metric + LLM per evaluation to avoid cross-thread
-    # conflicts with the async client.
+    # LLM.  Create a single shared LLM instance; each evaluator's metric factory
+    # creates a fresh metric per call, avoiding cross-thread conflicts.
+    _fresh_llm_instance = _make_ragas_llm(
+        model="deepseek-v4-flash",
+        api_key_env="DEEPSEEK_API_KEY",
+        base_url_env="DEEPSEEK_BASE_URL",
+    )
 
-    def _fresh_llm():
-        return _make_ragas_llm(
-            model="deepseek-v4-flash",
-            api_key_env="DEEPSEEK_API_KEY",
-            base_url_env="DEEPSEEK_BASE_URL",
-        )
+    evaluator_set = cfg.evaluation.evaluator_sets.get(mode, [])
+    evaluators = []
+    for name in evaluator_set:
+        if name in EVALUATOR_REGISTRY:
+            factory = EVALUATOR_REGISTRY[name]
+            evaluators.append(factory(_fresh_llm_instance))
+        else:
+            print(f"  Warning: unknown evaluator '{name}' — skipping")
 
-    def _fresh_embeddings():
-        from knowflow.indexing.local_embedding import RagasLocalEmbedding
-
-        return RagasLocalEmbedding(
-            cfg.embedding.model,
-            embed_batch_size=cfg.embedding.batch_size or 32,
-        )
-
-    def _eval_faithfulness(input, output, expected, **kwargs):
-        return faithfulness_evaluator(
-            input,
-            output,
-            expected,
-            metric_factory=lambda: Faithfulness(llm=_fresh_llm()),
-            **kwargs,
-        )
-
-    def _eval_answer_relevancy(input, output, expected, **kwargs):
-        return answer_relevancy_evaluator(
-            input,
-            output,
-            expected,
-            metric_factory=lambda: AnswerRelevancy(
-                llm=_fresh_llm(), embeddings=_fresh_embeddings()
-            ),
-            **kwargs,
-        )
-
-    def _eval_context_precision(input, output, expected, **kwargs):
-        return context_precision_evaluator(
-            input,
-            output,
-            expected,
-            metric_factory=lambda: ContextPrecisionWithReference(llm=_fresh_llm()),
-            **kwargs,
-        )
-
-    def _eval_context_recall(input, output, expected, **kwargs):
-        """LLM-based: checks whether retrieved contexts can support the reference answer."""
-        return context_recall_evaluator(
-            input,
-            output,
-            expected,
-            metric_factory=lambda: ContextRecall(llm=_fresh_llm()),
-            **kwargs,
-        )
-
-    def _eval_non_llm_context_recall(input, output, expected, **kwargs):
-        """Non-LLM: checks what fraction of golden reference contexts were actually retrieved."""
-        return non_llm_context_recall_evaluator(
-            input,
-            output,
-            expected,
-            metric_factory=lambda: NonLLMContextRecall(),
-            **kwargs,
-        )
+    print(f"  Evaluators: {evaluator_set}")
 
     experiment = client.experiments.run_experiment(
         dataset=dataset,
         task=task,
-        evaluators=[
-            _eval_faithfulness,
-            _eval_answer_relevancy,
-            _eval_context_precision,
-            _eval_non_llm_context_recall,
-        ],
+        evaluators=evaluators,
         experiment_name="单重写+重排",
         experiment_description="Ragas evaluation of KnowFlow v1 RAG pipeline",
     )

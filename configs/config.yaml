@@ -40,6 +40,17 @@ phoenix:
   project_name: knowflow-v1
 ragas:
   metrics: [faithfulness, answer_relevancy, context_precision, context_recall]
+evaluation:
+  evaluator_sets:
+    runtime_rag:
+      - faithfulness
+      - context_precision
+      - non_llm_context_recall
+      - factual_correctness
+    agentic_rag:
+      - faithfulness
+      - context_recall
+      - factual_correctness
 agentic_rag:
   enabled: true
   max_rounds: 3

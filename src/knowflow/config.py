@@ -107,6 +107,12 @@ class RagasConfig(ConfigModel):
     metrics: list[str]
 
 
+class EvaluationConfig(ConfigModel):
+    """Per-mode evaluator set configuration for Phoenix experiments."""
+
+    evaluator_sets: dict[str, list[str]]
+
+
 class RuntimeConfig(ConfigModel):
     knowledge_base: KnowledgeBaseConfig
     parser: ParserConfig
@@ -120,6 +126,7 @@ class RuntimeConfig(ConfigModel):
     agentic_rag: AgenticRAGConfig | None = None
     phoenix: PhoenixConfig
     ragas: RagasConfig
+    evaluation: EvaluationConfig
 
     @model_validator(mode="after")
     def validate_relationships(self) -> "RuntimeConfig":
