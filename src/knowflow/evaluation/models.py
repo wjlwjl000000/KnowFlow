@@ -56,3 +56,15 @@ class ExperimentTaskOutput(BaseModel):
     response_type: Literal["grounded_answer", "partial_evidence", "no_evidence"]
     citations: list[Citation]
     selected_context: list[CandidateNode]
+
+
+class AgenticTaskOutput(BaseModel):
+    """Output model for the agentic_rag_task experiment adapter.
+
+    Captures answer and sources from FinalAnswer for evaluation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str
+    sources: list[str] | None

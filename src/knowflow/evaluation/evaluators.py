@@ -12,6 +12,10 @@ MetricFactory = Callable[[], Any]
 
 
 def _context_contents(output: dict[str, Any]) -> list[str]:
+    # AgenticRAG path: sources is already raw content string list
+    if "sources" in output and output["sources"]:
+        return output["sources"]
+    # RuntimeRAG path (existing logic)
     return [context["content"] for context in output["selected_context"]]
 
 
@@ -74,7 +78,7 @@ def faithfulness_evaluator(
     )
 
 
-def answer_relevancy_evaluator(
+def factual_correctness_evaluator(
     input: dict[str, Any],
     output: dict[str, Any],
     expected: dict[str, Any],
@@ -82,12 +86,15 @@ def answer_relevancy_evaluator(
     metric_factory: MetricFactory,
     **kwargs: Any,
 ) -> float:
-    """Score whether the answer addresses the question."""
-    return _score(
-        metric_factory,
-        user_input=input["user_input"],
-        response=output["answer"],
-    )
+    """Score factual recall of answer against reference answer."""
+    metric = metric_factory()
+    try:
+        return float(metric.score(
+            response=output["answer"],
+            reference=expected["reference"],
+        ).value)
+    finally:
+        _close_metric_clients(metric)
 
 
 def context_precision_evaluator(

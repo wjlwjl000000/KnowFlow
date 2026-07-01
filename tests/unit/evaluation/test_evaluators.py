@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 from knowflow.evaluation.evaluators import (
-    answer_relevancy_evaluator,
     context_precision_evaluator,
     context_recall_evaluator,
+    factual_correctness_evaluator,
     faithfulness_evaluator,
 )
 
@@ -75,17 +75,18 @@ def test_faithfulness_evaluator_returns_float_and_maps_context() -> None:
     }]
 
 
-def test_answer_relevancy_evaluator_returns_float() -> None:
+def test_factual_correctness_evaluator_returns_float() -> None:
     metric = FakeMetric()
 
-    result = answer_relevancy_evaluator(
+    result = factual_correctness_evaluator(
         INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
     )
 
     assert result == 0.75
+    assert isinstance(result, float)
     assert metric.calls == [{
-        "user_input": "差旅额度是多少？",
         "response": "每天 500 元。",
+        "reference": "每天 500 元。",
     }]
 
 
