@@ -50,36 +50,42 @@ class TestAssignMarkers:
             _make_candidate_node("a1b2c3d4", "content A"),
             _make_candidate_node("e5f6a7b8", "content B"),
         ]
-        marker_map: dict[str, str] = {}
+        marker_map: dict[str, dict] = {}
         chunks_xml = _assign_markers(nodes, marker_map, start=0)
 
         assert "[c0]" in chunks_xml
         assert "[c1]" in chunks_xml
-        assert marker_map["[c0]"] == "a1b2c3d4"
-        assert marker_map["[c1]"] == "e5f6a7b8"
+        assert marker_map["[c0]"]["chunk_id"] == "a1b2c3d4"
+        assert marker_map["[c0]"]["content"] == "content A"
+        assert marker_map["[c1]"]["chunk_id"] == "e5f6a7b8"
+        assert marker_map["[c1]"]["content"] == "content B"
 
     def test_continues_from_given_start(self) -> None:
         nodes = [_make_candidate_node("a1b2c3e4", "content X")]
-        marker_map: dict[str, str] = {}
+        marker_map: dict[str, dict] = {}
         chunks_xml = _assign_markers(nodes, marker_map, start=5)
 
         assert "[c5]" in chunks_xml
-        assert marker_map["[c5]"] == "a1b2c3e4"
+        assert marker_map["[c5]"]["chunk_id"] == "a1b2c3e4"
+        assert marker_map["[c5]"]["content"] == "content X"
 
 
 class TestResolveMarkers:
     def test_resolves_valid_markers(self) -> None:
-        marker_map = {"[c0]": "id_a", "[c1]": "id_b"}
+        marker_map = {
+            "[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"},
+            "[c1]": {"chunk_id": "id_b", "content": "原文B", "title": "标题B"},
+        }
         chunk_ids = _resolve_markers(["[c0]"], marker_map)
         assert chunk_ids == ["id_a"]
 
     def test_ignores_unknown_markers(self) -> None:
-        marker_map = {"[c0]": "id_a"}
+        marker_map = {"[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"}}
         chunk_ids = _resolve_markers(["[c0]", "[c99]"], marker_map)
         assert chunk_ids == ["id_a"]
 
     def test_empty_markers_returns_empty_list(self) -> None:
-        chunk_ids = _resolve_markers([], {"[c0]": "id_a"})
+        chunk_ids = _resolve_markers([], {"[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"}})
         assert chunk_ids == []
 
 
@@ -87,7 +93,7 @@ class TestBuildSearchResultsXML:
     def test_builds_xml_for_sub_queries(self) -> None:
         sub_queries = ["差旅报销上限？"]
         results = [[_make_candidate_node("a1b2c3d4", "住宿500元/晚", 0.92)]]
-        marker_map: dict[str, str] = {}
+        marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
             sub_queries, results, marker_map, start_offset=0
@@ -104,7 +110,7 @@ class TestBuildSearchResultsXML:
     def test_includes_duplicates_section(self) -> None:
         sub_queries = ["q1"]
         results = [[_make_candidate_node("a1b2c3d4", "content", 0.9)]]
-        marker_map: dict[str, str] = {}
+        marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
             sub_queries,
@@ -193,7 +199,10 @@ class TestWriteAnswer:
             "sub_queries": ["q0", "q1"],
             "mastered_info": ["[待查证]", "[待查证]"],
             "source_pool": [],
-            "marker_to_chunk_id": {"[c0]": "id_a", "[c1]": "id_b"},
+            "marker_to_chunk_id": {
+                "[c0]": {"chunk_id": "id_a", "content": "住宿原文", "title": "差旅制度"},
+                "[c1]": {"chunk_id": "id_b", "content": "审批原文", "title": "审批制度"},
+            },
         }
 
         write_answer_fn = make_write_answer()
@@ -208,8 +217,8 @@ class TestWriteAnswer:
 
         assert state["mastered_info"][0] == "住宿500元/晚"
         assert state["mastered_info"][1] == "部门总监审批"
-        assert "id_a" in state["source_pool"]
-        assert "id_b" in state["source_pool"]
+        assert any(item["chunk_id"] == "id_a" for item in state["source_pool"])
+        assert any(item["chunk_id"] == "id_b" for item in state["source_pool"])
         assert state["marker_to_chunk_id"] == {}
         assert "已记录" in result
 
@@ -217,8 +226,11 @@ class TestWriteAnswer:
         state: dict = {
             "sub_queries": ["q0"],
             "mastered_info": ["[待查证]"],
-            "source_pool": ["id_a"],
-            "marker_to_chunk_id": {"[c0]": "id_a", "[c1]": "id_b"},
+            "source_pool": [{"chunk_id": "id_a", "content": "原文A", "title": "标题A"}],
+            "marker_to_chunk_id": {
+                "[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"},
+                "[c1]": {"chunk_id": "id_b", "content": "原文B", "title": "标题B"},
+            },
         }
 
         write_answer_fn = make_write_answer()
@@ -231,8 +243,10 @@ class TestWriteAnswer:
             runtime=runtime,
         )
 
-        assert state["source_pool"].count("id_a") == 1
-        assert "id_b" in state["source_pool"]
+        # Dedup by chunk_id: id_a should appear only once
+        id_a_count = sum(1 for item in state["source_pool"] if item["chunk_id"] == "id_a")
+        assert id_a_count == 1
+        assert any(item["chunk_id"] == "id_b" for item in state["source_pool"])
 
     def test_missing_marker_is_tolerated(self) -> None:
         state: dict = {

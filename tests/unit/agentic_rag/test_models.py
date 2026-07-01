@@ -24,15 +24,21 @@ class TestKnowFlowAgentState:
             messages=[],
             sub_queries=["q1", "q2"],
             mastered_info=["答案1", "[待查证]"],
-            source_pool=["id_abc", "id_def"],
-            marker_to_chunk_id={"[c0]": "id_abc", "[c1]": "id_def"},
+            source_pool=[
+                {"chunk_id": "id_abc", "content": "原文A", "title": "标题A"},
+                {"chunk_id": "id_def", "content": "原文B", "title": "标题B"},
+            ],
+            marker_to_chunk_id={
+                "[c0]": {"chunk_id": "id_abc", "content": "原文A", "title": "标题A"},
+                "[c1]": {"chunk_id": "id_def", "content": "原文B", "title": "标题B"},
+            },
             remaining_searches=2,
         )
         assert len(state["sub_queries"]) == 2
         assert state["sub_queries"][0] == "q1"
         assert state["mastered_info"][1] == "[待查证]"
-        assert "id_abc" in state["source_pool"]
-        assert state["marker_to_chunk_id"]["[c0]"] == "id_abc"
+        assert any(item["chunk_id"] == "id_abc" for item in state["source_pool"])
+        assert state["marker_to_chunk_id"]["[c0]"]["chunk_id"] == "id_abc"
 
     def test_sub_queries_and_mastered_info_index_aligned(self) -> None:
         """sub_queries[i] must correspond to mastered_info[i]."""
@@ -54,7 +60,7 @@ class TestFinalAnswer:
         fa = FinalAnswer(answerable="住宿标准500元/晚")
         assert fa.answerable == "住宿标准500元/晚"
         assert fa.unanswerable is None
-        assert fa.sources == []
+        assert fa.sources is None
 
     def test_full_creation(self) -> None:
         fa = FinalAnswer(
@@ -74,6 +80,6 @@ class TestFinalAnswer:
         fa = FinalAnswer(answerable="可以回答")
         assert fa.unanswerable is None
 
-    def test_sources_defaults_to_empty_list(self) -> None:
+    def test_sources_defaults_to_none(self) -> None:
         fa = FinalAnswer(answerable="可以回答")
-        assert fa.sources == []
+        assert fa.sources is None

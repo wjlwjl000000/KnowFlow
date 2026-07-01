@@ -145,13 +145,12 @@ class TestAgenticRAGService:
                 "structured_response": FinalAnswer(
                     answerable="住宿500元/晚",
                     unanswerable=None,
-                    sources=["[差旅制度 v1] 第3.2条"],
                 ),
                 "state": KnowFlowAgentState(
                     messages=[],
                     sub_queries=["差旅报销上限？"],
                     mastered_info=["住宿500元/晚"],
-                    source_pool=["id_abc"],
+                    source_pool=[{"chunk_id": "id_abc", "content": "住宿500元/晚", "title": "差旅制度"}],
                     marker_to_chunk_id={},
                     remaining_searches=2,
                 ),
@@ -170,7 +169,7 @@ class TestAgenticRAGService:
 
         assert isinstance(result, FinalAnswer)
         assert result.answerable == "住宿500元/晚"
-        assert result.sources == ["[差旅制度 v1] 第3.2条"]
+        assert result.sources == ["住宿500元/晚"]
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
@@ -235,7 +234,7 @@ class TestAgenticRAGService:
                     messages=[],
                     sub_queries=["q1", "q2"],
                     mastered_info=["答1", "答2"],
-                    source_pool=["id_a", "id_b"],
+                    source_pool=[{"chunk_id": "id_a", "content": "住宿500元/晚", "title": "制度"}, {"chunk_id": "id_b", "content": "交通实报实销", "title": "制度"}],
                     marker_to_chunk_id={},
                     remaining_searches=1,
                 ),
@@ -278,7 +277,7 @@ class TestAgenticRAGService:
                     messages=[],
                     sub_queries=["q1"],
                     mastered_info=["答1"],
-                    source_pool=["id_a"],
+                    source_pool=[{"chunk_id": "id_a", "content": "简单答案", "title": "文档"}],
                     marker_to_chunk_id={},
                     remaining_searches=2,
                 ),

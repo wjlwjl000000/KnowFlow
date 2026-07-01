@@ -15,14 +15,18 @@ from knowflow.contracts.retrieval import CandidateNode
 
 def _assign_markers(
     nodes: list[CandidateNode],
-    marker_map: dict[str, str],
+    marker_map: dict[str, dict],
     start: int,
 ) -> str:
     """Build XML chunk elements with sequential markers, populate marker_map."""
     parts: list[str] = []
     for i, node in enumerate(nodes):
         marker = f"[c{start + i}]"
-        marker_map[marker] = node.metadata.doc_id
+        marker_map[marker] = {
+            "chunk_id": node.metadata.doc_id,
+            "content": node.content,
+            "title": node.metadata.title,
+        }
         parts.append(
             f'    <chunk marker="{marker}" '
             f'doc_id="{node.metadata.doc_id}" '
@@ -36,20 +40,20 @@ def _assign_markers(
 
 def _resolve_markers(
     markers: list[str],
-    marker_map: dict[str, str],
+    marker_map: dict[str, dict],
 ) -> list[str]:
     """Resolve marker references to chunk_ids, silently ignoring unknown markers."""
     chunk_ids: list[str] = []
     for m in markers:
         if m in marker_map:
-            chunk_ids.append(marker_map[m])
+            chunk_ids.append(marker_map[m]["chunk_id"])
     return chunk_ids
 
 
 def _build_search_results_xml(
     sub_queries: list[str],
     results: list[list[CandidateNode]],
-    marker_map: dict[str, str],
+    marker_map: dict[str, dict],
     start_offset: int,
     duplicates: list[str] | None = None,
 ) -> str:
@@ -219,7 +223,7 @@ def make_search_knowledge_base(
 
         results = [list(r[:top_n]) for r in results]
 
-        marker_map: dict[str, str] = {}
+        marker_map: dict[str, dict] = {}
         xml = _build_search_results_xml(
             new_queries, results, marker_map, start_offset,
             duplicates=duplicates,
@@ -249,8 +253,8 @@ def make_write_answer():
             state = runtime.state
 
             master_info: list[str] = list(state.get("mastered_info", []))
-            marker_map: dict[str, str] = dict(state.get("marker_to_chunk_id", {}))
-            source_pool: list[str] = list(state.get("source_pool", []))
+            marker_map: dict[str, dict] = dict(state.get("marker_to_chunk_id", {}))
+            source_pool: list[dict] = list(state.get("source_pool", []))
 
             if not (len(indexes) == len(answers) == len(markers)):
                 return (
@@ -267,10 +271,12 @@ def make_write_answer():
                         f"有效范围 0-{len(master_info)-1}，请修正后重试"
                     )
 
-                new_ids = _resolve_markers(marker_list, marker_map)
-                for cid in new_ids:
-                    if cid not in source_pool:
-                        source_pool.append(cid)
+                for m in marker_list:
+                    if m in marker_map:
+                        entry = marker_map[m]
+                        # Dedup by chunk_id
+                        if not any(item.get("chunk_id") == entry["chunk_id"] for item in source_pool):
+                            source_pool.append(entry)
 
             # Clear old search ToolMessage content
             messages = state.get("messages", [])

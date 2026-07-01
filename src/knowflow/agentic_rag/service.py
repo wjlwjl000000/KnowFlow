@@ -97,6 +97,11 @@ class AgenticRAGService:
         final_answer: FinalAnswer = result["structured_response"]
         state: KnowFlowAgentState = result.get("state")
 
+        # Inject sources from source_pool into FinalAnswer
+        source_pool: list[dict] = list(state.get("source_pool", [])) if state else []
+        if source_pool:
+            final_answer.sources = [item["content"] for item in source_pool]
+
         # Phase 2: precipitation check
         if (
             self._knowledge_memory
@@ -109,7 +114,7 @@ class AgenticRAGService:
                 answerable=final_answer.answerable,
                 unanswerable=final_answer.unanswerable,
                 sources=final_answer.sources,
-                chunk_ids=list(state.get("source_pool", [])),
+                chunk_ids=[item["chunk_id"] for item in state.get("source_pool", [])],
             )
 
         return final_answer
