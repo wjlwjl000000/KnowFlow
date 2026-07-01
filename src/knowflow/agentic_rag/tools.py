@@ -38,18 +38,6 @@ def _assign_markers(
     return "\n".join(parts)
 
 
-def _resolve_markers(
-    markers: list[str],
-    marker_map: dict[str, dict],
-) -> list[str]:
-    """Resolve marker references to chunk_ids, silently ignoring unknown markers."""
-    chunk_ids: list[str] = []
-    for m in markers:
-        if m in marker_map:
-            chunk_ids.append(marker_map[m]["chunk_id"])
-    return chunk_ids
-
-
 def _build_search_results_xml(
     sub_queries: list[str],
     results: list[list[CandidateNode]],

@@ -7,7 +7,6 @@ import pytest
 from knowflow.agentic_rag.tools import (
     _assign_markers,
     _build_search_results_xml,
-    _resolve_markers,
     make_search_knowledge_base,
     make_write_answer,
 )
@@ -68,25 +67,6 @@ class TestAssignMarkers:
         assert "[c5]" in chunks_xml
         assert marker_map["[c5]"]["chunk_id"] == "a1b2c3e4"
         assert marker_map["[c5]"]["content"] == "content X"
-
-
-class TestResolveMarkers:
-    def test_resolves_valid_markers(self) -> None:
-        marker_map = {
-            "[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"},
-            "[c1]": {"chunk_id": "id_b", "content": "原文B", "title": "标题B"},
-        }
-        chunk_ids = _resolve_markers(["[c0]"], marker_map)
-        assert chunk_ids == ["id_a"]
-
-    def test_ignores_unknown_markers(self) -> None:
-        marker_map = {"[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"}}
-        chunk_ids = _resolve_markers(["[c0]", "[c99]"], marker_map)
-        assert chunk_ids == ["id_a"]
-
-    def test_empty_markers_returns_empty_list(self) -> None:
-        chunk_ids = _resolve_markers([], {"[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"}})
-        assert chunk_ids == []
 
 
 class TestBuildSearchResultsXML:

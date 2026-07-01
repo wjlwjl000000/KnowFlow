@@ -160,12 +160,14 @@ def factual_correctness_evaluator(
 
 ```python
 def _context_contents(output: dict[str, Any]) -> list[str]:
-    # AgenticRAG 路径：从 source_pool 提取
-    if "source_pool" in output and output["source_pool"]:
-        return [item["content"] for item in output["source_pool"]]
+    # AgenticRAG 路径：sources 已为原文 content 字符串列表
+    if "sources" in output and output["sources"]:
+        return output["sources"]
     # RuntimeRAG 路径（现有逻辑）
     return [context["content"] for context in output["selected_context"]]
 ```
+
+AgenticRAG 侧 `sources` 直接存原文 content（见第 6 节），无需二次提取 `["content"]`。
 
 ### 4.6 异步安全
 
@@ -227,9 +229,11 @@ class FinalAnswer(BaseModel):
 ### 6.2 注入流程
 
 1. Agent 输出 FinalAnswer，sources 永远为 None（Agent 不填）
-2. `AgenticRAGService.ask()` 从 `source_pool` 提取 chunk 原文
-3. 按 `'[文档标题] 原文引用内容'` 格式拼装
-4. 硬编码注入到 FinalAnswer.sources
+2. `AgenticRAGService.ask()` 从 `source_pool` 提取每个 chunk 的 `content`（原文）
+3. 硬编码注入到 FinalAnswer.sources，sources 即为原文内容字符串列表
+4. **前端负责解析和展示**：与当前 chunk 展示方式一致，前端自行提取和渲染文档标题
+
+> 旧方案在 sources 中拼 `[文档标题] 原文引用内容`，评估侧和展示侧都不方便使用。改为存纯原文后，评估直接消费，前端自行解析。
 
 ---
 
@@ -253,10 +257,10 @@ evaluation_dataset.csv
 evaluation_dataset.csv
   → AgenticRAGService.ask(question)
     → output: FinalAnswer {answerable, unanswerable}
-      → answer = answerable + "\n" + unanswerable（拼接）
-      → sources = source_pool → 硬编码注入
-      → faithfulness(answer, source_pool contents)
-      → context_recall(reference, source_pool contents)
+      → answer = answerable + ("\n" + unanswerable if unanswerable else "")
+      → sources = [item["content"] for item in source_pool]  ← 原文 content 列表
+      → faithfulness(answer, sources)
+      → context_recall(reference, sources)
       → factual_correctness(answer, reference, mode="recall")
 ```
 
@@ -268,13 +272,17 @@ evaluation_dataset.csv
 
 | 文件 | 变更 |
 |---|---|
-| `src/knowflow/agentic_rag/models.py` | KnowFlowAgentState.source_pool 和 marker_to_chunk_id 结构调整；FinalAnswer.sources 改为可选、更新 description |
-| `src/knowflow/agentic_rag/tools.py` | write_answer 中 source_pool 写入逻辑改为新结构 |
-| `src/knowflow/agentic_rag/service.py` | AgenticRAGService.ask() 增加 sources 硬编码注入逻辑 |
-| `src/knowflow/evaluation/evaluators.py` | 移除 answer_relevancy_evaluator，新增 factual_correctness_evaluator；双模式 contexts 提取路径适配（见 4.4、4.5） |
-| `scripts/run_experiment.py` | 新增 AgenticRAG 模式支持；替换 answer_relevancy → factual_correctness |
+| `src/knowflow/agentic_rag/models.py` | KnowFlowAgentState.source_pool 和 marker_to_chunk_id 结构调整；FinalAnswer.sources 改为可选、存原文 content |
+| `src/knowflow/agentic_rag/tools.py` | `_assign_markers`、`_resolve_markers`、`write_answer` 适配 dict 结构 |
+| `src/knowflow/agentic_rag/service.py` | `ask()` 新增 sources 注入逻辑；KM precipitation chunk_ids 提取适配 |
+| `src/knowflow/evaluation/evaluators.py` | 移除 answer_relevancy_evaluator，新增 factual_correctness_evaluator；`_context_contents` 双模式适配 |
+| `src/knowflow/evaluation/models.py` | 新增 AgenticTaskOutput（仅 answer + sources 字段） |
+| `src/knowflow/evaluation/experiment.py` | 新增 AgenticRAG task adapter |
+| `scripts/run_experiment.py` | 新增 mode 参数 + EVALUATOR_REGISTRY；评估器调度 YAML 化 |
+| `configs/config.yaml` | 新增 evaluation.evaluator_sets 配置 |
 | `docs/specs/09_evaluation.md` | 同步更新指标列表和评估说明 |
 | `docs/superpowers/specs/2026-06-30-agentic-rag-design.md` | 同步 source_pool 和 FinalAnswer.sources 的结构变更 |
+| **前端源码** | sources 展示适配：纯原文 → 前端解析并展示标题（与 chunk 展示一致） |
 
 ### 不变文件
 
@@ -316,3 +324,43 @@ runner 内部根据 mode 选择对应的 task 函数和 context 提取逻辑。
 4. **sources 硬编码注入**：FinalAnswer 输出后 sources 正确拼接
 5. **factual_correctness 替换验证**：两种模式下 answer_relevancy 不再出现，factual_correctness 正常计算
 6. **特例验证**：完全无法回答的题目，unanswerable 正确拼接进 answer，factual_correctness recall 合理低分
+
+---
+
+## GSTACK REVIEW REPORT
+
+| Review | Trigger | Why | Runs | Status | Findings |
+|--------|---------|-----|------|--------|----------|
+| CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | — | — |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 1 | CLEAR (PLAN) | 18 issues, 0 critical gaps |
+| Design Review | `/plan-design-review` | UI/UX gaps | 0 | — | — |
+| Codex Review | `/codex review` | Independent 2nd opinion | 0 | — | — |
+| DX Review | `/plan-devex-review` | Developer experience gaps | 0 | — | — |
+
+**UNRESOLVED:** 0  
+**VERDICT:** ENG CLEARED — ready to implement
+
+### Review Decisions Applied
+
+| # | Section | Decision |
+|---|---------|----------|
+| A1 | Architecture | ExperimentTaskOutput → 新建 AgenticTaskOutput 轻量模型 |
+| A2 | Architecture | unanswerable=None → 条件拼接 |
+| A3 | Architecture | sources 改为直接存原文 content，前端解析展示 |
+| C1 | Code Quality | `_context_contents` 对齐 sources 重设计 |
+| C2 | Code Quality | `factual_correctness_evaluator` 保持独立于 `_score()` |
+| C3 | Code Quality | 评估器调度 → YAML 配置 + EVALUATOR_REGISTRY |
+| T1 | Test | answer_relevancy 测试替换为 factual_correctness |
+| T2 | Test | source_pool fixture 全部更新为 dict 格式 |
+| T3 | Test | marker_to_chunk_id fixture 全部更新为 dict 格式 |
+| T4 | Test | factual_correctness_evaluator happy + error 各 1 测试 |
+| T5 | Test | `_context_contents` sources 路径直接单元测试 |
+| T6 | Test | AgenticRAG task adapter 集成测试 |
+| T7 | Test | `ask()` sources 注入测试 |
+| T8 | Test | FinalAnswer.sources fixture 更新为原文格式 |
+| T9 | Test | EVALUATOR_REGISTRY 参数化测试 |
+| T10 | Test | RuntimeRAG 完整链路回归测试 |
+| T11 | Test | unanswerable 边界在集成测试中覆盖 |
+| T12 | Test | 空 source_pool 边界测试 |
+| — | Implementation | 前端 sources 展示适配纳入范围 |
+| — | Implementation | KM chunk_ids 提取适配纳入范围 |
