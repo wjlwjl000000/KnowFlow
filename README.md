@@ -13,7 +13,7 @@ KnowFlow v1 是一个面向企业知识库场景的白盒 RAG 问答、追踪与
 
 v1 MVP 已完成并归档，覆盖完整的 RAG 闭环：文档资产 -> 索引构建 -> 问答检索 -> 上下文选择 -> LLM 判断与生成 -> 后端引用 -> Phoenix Trace -> Phoenix Dataset / Experiment / Ragas Evaluation。
 
-**Agentic RAG Pipeline**（`workflow-optimization` 分支）正在开发中，将一次性检索-生成升级为 LLM 驱动的迭代研究模式：自主拆解子问题 → 检索证据 → 记录发现 → 发现缺口 → 补充检索 → 最终回答。
+**Agentic RAG Pipeline** 已完成（`workflow-optimization` 分支已合入 `claude`），将一次性检索-生成升级为 LLM 驱动的迭代研究模式：自主拆解子问题 → 检索证据 → 记录发现 → 发现缺口 → 补充检索 → 最终回答。
 
 已实现的模块：
 
@@ -24,17 +24,19 @@ v1 MVP 已完成并归档，覆盖完整的 RAG 闭环：文档资产 -> 索引�
 - Ask API：POST /api/ask + GET /api/ask/{id}/events SSE 流式推送，SQLite 状态持久化
 - Phoenix 集成：LangChain Instrumentation，Trace/Span 收集，Dataset 导入，Experiment 与 Ragas 评估
 - Vue 3 前端：Ask 单页工作台，实时 SSE 事件展示和引用卡片
-- **Agentic RAG Pipeline**（开发中）：LangChain 1.0 `create_agent` 驱动的迭代研究循环，知识记忆缓存复用，级联删除
+- **Agentic RAG Pipeline**：LangChain 1.0 `create_agent` 驱动的迭代研究循环，知识记忆缓存复用，级联删除
+- **双模式离线评估**：RuntimeRAG（4 指标）+ AgenticRAG（3 指标），answer_relevancy → factual_correctness(recall)，YAML 驱动的 EVALUATOR_REGISTRY
 - **Java Gateway（Phase 1）**：Nginx + Spring Cloud Gateway 透明网关，TLS 终止、路由转发、SSE 透传，Python 零改动
 
 关键设计方向：
 
 - 只有一套知识库：`knowledge_base/`
-- Runtime RAG 是唯一问答行为入口
-- Ask 和 Phoenix Experiment task 复用同一套 Runtime RAG
+- Runtime RAG 是单线检索评估入口；Agentic RAG 是多线推理评估入口
+- Ask 和 Phoenix Experiment task 复用同一套 Runtime RAG / AgenticRAG
 - Phoenix 负责 Trace、Dataset、Experiment、Evaluator result 展示
 - KnowFlow 不自建 Trace viewer，不自建 Evaluation 页面
 - Ragas 测试集保存为 CSV，并作为受控评估资产维护
+- 评估通过 `--mode` 参数切换模式：`runtime_rag`（单线检索）和 `agentic_rag`（多线推理）
 
 ## 运行流程
 
@@ -86,11 +88,36 @@ npm --prefix frontend run dev
 ```
 
 ### 导入 dataset 与运行 experiment
+
 ```bash
-python scripts/run_experiment.py
+# Runtime RAG 单线检索评估（4 指标）
+python scripts/run_experiment.py --mode runtime_rag
+
+# Agentic RAG 多线推理评估（3 指标）
+python scripts/run_experiment.py --mode agentic_rag
 ```
 
-KnowFlow 前端不提供 experiment 启动入口。`scripts/run_experiment.py` 会读取 `knowledge_base/ragas_dataset.csv`，在 Phoenix 中创建 dataset，复用 Runtime RAG 执行 task，并写入四个 Ragas evaluator 的 float 结果。脚本完成后，在 Phoenix 的 Datasets 页面打开对应 dataset，再进入 Experiments 查看 evaluator results。
+KnowFlow 前端不提供 experiment 启动入口。`scripts/run_experiment.py` 会读取 `knowledge_base/ragas_dataset.csv`，在 Phoenix 中创建 dataset，根据 `--mode` 选择对应的 task 管线（RuntimeRAG 或 AgenticRAG），并按 `configs/config.yaml` 中的 `evaluation.evaluator_sets` 配置运行对应指标。脚本完成后，在 Phoenix 的 Datasets 页面打开对应 dataset，再进入 Experiments 查看 evaluator results。
+
+### 评估模式与指标
+
+| 模式 | Task 管线 | Answer 来源 | Contexts 来源 | 指标 |
+|---|---|---|---|---|
+| `runtime_rag` | `RuntimeRAGService.ask()` | `output["answer"]` | `output["selected_context"]` | faithfulness, context_precision, non_llm_context_recall, factual_correctness(recall) |
+| `agentic_rag` | `AgenticRAGService.ask()` | `answerable + unanswerable` | `output["sources"]`（原文 content 列表） | faithfulness, context_recall, factual_correctness(recall) |
+
+指标说明：
+
+| 指标 | 含义 | 适用模式 |
+|---|---|---|
+| `faithfulness` | 答案的 claims 是否被检索到的上下文支撑 | 两种模式 |
+| `context_precision` | 检索到的上下文中与 reference 相关的比例 | 仅 RuntimeRAG |
+| `non_llm_context_recall` | 黄金参考上下文实际被检索到的比例（无需 LLM） | 仅 RuntimeRAG |
+| `context_recall` | 检索上下文是否覆盖了 reference answer 需要的信息（LLM） | 两种模式 |
+| `factual_correctness(recall)` | 答案的事实声明是否覆盖了期望答案（替代 answer_relevancy） | 两种模式 |
+
+> **为何 AgenticRAG 不含 context_precision？** Agentic RAG 中 source_pool 的 chunk 均为 LLM 主动引用，precision 天然接近 1.0，无区分度。
+> **为何 answer_relevancy 被替换？** answer_relevancy 通过 answer 反推 question 测话题相关度，不测量事实正确性；factual_correctness 直接比较 answer 与 reference，更符合评估需求。
 
 ## Java Gateway 生产部署
 
@@ -164,6 +191,7 @@ curl http://localhost:8000/api/ask -d '{"question":"你好"}'
 - [Archived Implementation Plan](docs/archive/IMPLEMENTATION_PLAN_v1_MVP_COMPLETED.md)：v1 实施顺序、文件边界和验证记录
 - [Agentic RAG 设计文档](docs/superpowers/specs/2026-06-30-agentic-rag-design.md)：迭代研究式 RAG 流水线优化设计
 - [Agentic RAG 实施计划](docs/superpowers/plans/2026-06-30-agentic-rag.md)：详细实施步骤与测试清单
+- [离线评估优化设计](docs/superpowers/specs/2026-06-30-offline-evaluation-design.md)：双模式评估体系与 factual_correctness 替换方案
 - [Java Gateway 设计文档](docs/superpowers/specs/2026-06-20-java-gateway-design.md)：四阶段 Java 网关生产级部署方案
 - [Java Gateway Phase 1 实施计划](docs/superpowers/plans/2026-06-21-java-gateway-phase1.md)：Phase 1 详细实施步骤
 
@@ -195,7 +223,7 @@ KnowFlow/
       specs/2026-06-20-java-gateway-design.md
       plans/2026-06-21-java-gateway-phase1.md
   src/knowflow/
-    agentic_rag/                   # Agentic RAG Pipeline（新增）
+    agentic_rag/                   # Agentic RAG Pipeline
       __init__.py
       models.py                    # KnowFlowAgentState, FinalAnswer
       prompts.py                   # System prompt, format helpers
@@ -203,6 +231,10 @@ KnowFlow/
       tools.py                     # search_knowledge_base, write_answer
       middleware.py                # @dynamic_prompt inject_draft_memory
       service.py                   # AgenticRAGService
+    evaluation/                    # 离线评估模块
+      evaluators.py                # faithfulness, factual_correctness, context_*, _context_contents
+      models.py                    # ExperimentTaskOutput, AgenticTaskOutput
+      experiment.py                # rag_task, agentic_rag_task
   gateway/                        # Java Gateway 项目（Phase 1）
     pom.xml
     Dockerfile.gateway
