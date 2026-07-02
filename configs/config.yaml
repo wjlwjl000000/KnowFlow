@@ -55,8 +55,8 @@ agentic_rag:
   enabled: true
   max_rounds: 3
   model:
-    provider: openai
-    model: claude-sonnet-4-6
+    provider: deepseek
+    model: deepseek-v4-flash
   knowledge_memory:
     enabled: true
     similarity_threshold: 0.85

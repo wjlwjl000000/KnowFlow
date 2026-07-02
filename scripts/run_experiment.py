@@ -169,7 +169,6 @@ def _build_agentic_rag_service():
     """
     from langchain_openai import ChatOpenAI
     from knowflow.agentic_rag.service import AgenticRAGService
-    from knowflow.config import resolve_llm_env
 
     # Build runtime first to get retrieval infrastructure
     runtime, cfg = _build_rag_service()
@@ -177,8 +176,11 @@ def _build_agentic_rag_service():
     if cfg.agentic_rag is None:
         raise ValueError("agentic_rag config section is required for agentic_rag mode")
 
-    # Build agent LLM using the agentic_rag model config
-    api_key, base_url = resolve_llm_env(cfg.llm)
+    # Resolve env vars from the agentic_rag model provider (not cfg.llm)
+    provider = cfg.agentic_rag.model.provider
+    api_key = os.environ.get(f"{provider.upper()}_API_KEY", "")
+    base_url = os.environ.get(f"{provider.upper()}_BASE_URL", "")
+
     agent_llm = ChatOpenAI(
         model=cfg.agentic_rag.model.model,
         api_key=api_key,
