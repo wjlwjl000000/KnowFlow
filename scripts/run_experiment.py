@@ -2,7 +2,8 @@
 
 Usage::
 
-    python scripts/run_experiment.py
+    python scripts/run_experiment.py --mode runtime_rag
+    python scripts/run_experiment.py --mode agentic_rag
 """
 
 from __future__ import annotations
@@ -14,8 +15,21 @@ import os
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Any, Callable, TextIO
+
+# Suppress third-party deprecation noise
+warnings.filterwarnings(
+    "ignore", category=FutureWarning, module=r"google\.api_core"
+)
+warnings.filterwarnings(
+    "ignore", message=r"Symbolic function.*already registered", module=r"torch"
+)
+warnings.filterwarnings(
+    "ignore", message=r"Importing NonLLMContextRecall from.*is deprecated",
+    category=DeprecationWarning,
+)
 
 # Workaround for Windows ProactorEventLoop cleanup bug during interpreter
 # shutdown (https://bugs.python.org/issue39220).  The selector-based loop
@@ -37,7 +51,7 @@ from ragas.metrics.collections.context_precision import ContextPrecisionWithRefe
 from ragas.metrics.collections.context_recall import ContextRecall
 from ragas.metrics.collections.factual_correctness import FactualCorrectness
 from ragas.metrics.collections.faithfulness import Faithfulness
-from ragas.metrics import NonLLMContextRecall  # ragas 0.4.3: collections path not yet available
+from ragas.metrics import NonLLMContextRecall
 
 from knowflow.config import load_runtime_config
 from knowflow.evaluation.evaluators import (
@@ -284,7 +298,7 @@ def main(mode: str = "runtime_rag") -> None:
 
     mode_labels = {
         "runtime_rag": ("Runtime RAG 单线检索", "KnowFlow Runtime RAG pipeline evaluation"),
-        "agentic_rag": ("Agentic RAG 多线推理", "KnowFlow Agentic RAG pipeline evaluation"),
+        "agentic_rag": ("Agentic RAG 多线推理-第1次", "KnowFlow Agentic RAG pipeline evaluation"),
     }
     exp_name, exp_desc = mode_labels.get(mode, (f"KnowFlow {mode}", f"KnowFlow {mode} evaluation"))
 
