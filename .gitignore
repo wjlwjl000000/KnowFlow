@@ -33,3 +33,7 @@ gateway/target/
 data/prometheus/
 data/grafana/
 data/loki/
+
+# Local service data
+data/postgres/
+data/redis/
