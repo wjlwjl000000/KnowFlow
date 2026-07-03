@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from langchain_core.messages import AIMessage
 from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState
 from knowflow.agentic_rag.service import AgenticRAGService
 from knowflow.config import AgenticRAGConfig, KnowledgeMemoryConfig
@@ -57,17 +58,14 @@ class TestAgenticRAGService:
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
-                "structured_response": FinalAnswer(
-                    answerable="答案", unanswerable=None, sources=[]
-                ),
-                "state": KnowFlowAgentState(
-                    messages=[],
-                    sub_queries=[],
-                    mastered_info=[],
-                    source_pool=[],
-                    marker_to_chunk_id={},
-                    remaining_searches=3,
-                ),
+                "messages": [
+                    AIMessage(content="<final_answer>\n<answerable>答案</answerable>\n</final_answer>"),
+                ],
+                "sub_queries": [],
+                "mastered_info": [],
+                "source_pool": [],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 3,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -84,7 +82,6 @@ class TestAgenticRAGService:
         assert "tools" in call_kwargs
         assert len(call_kwargs["tools"]) == 2
         assert call_kwargs["state_schema"] == KnowFlowAgentState
-        assert call_kwargs["response_format"] == FinalAnswer
         assert len(call_kwargs["middleware"]) == 1
 
     @patch("knowflow.agentic_rag.service.create_agent")
@@ -101,17 +98,14 @@ class TestAgenticRAGService:
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
-                "structured_response": FinalAnswer(
-                    answerable="答案", unanswerable=None, sources=[]
-                ),
-                "state": KnowFlowAgentState(
-                    messages=[],
-                    sub_queries=[],
-                    mastered_info=[],
-                    source_pool=[],
-                    marker_to_chunk_id={},
-                    remaining_searches=3,
-                ),
+                "messages": [
+                    AIMessage(content="<final_answer>\n<answerable>答案</answerable>\n</final_answer>"),
+                ],
+                "sub_queries": [],
+                "mastered_info": [],
+                "source_pool": [],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 3,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -142,18 +136,14 @@ class TestAgenticRAGService:
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
-                "structured_response": FinalAnswer(
-                    answerable="住宿500元/晚",
-                    unanswerable=None,
-                ),
-                "state": KnowFlowAgentState(
-                    messages=[],
-                    sub_queries=["差旅报销上限？"],
-                    mastered_info=["住宿500元/晚"],
-                    source_pool=[{"chunk_id": "id_abc", "content": "住宿500元/晚", "title": "差旅制度"}],
-                    marker_to_chunk_id={},
-                    remaining_searches=2,
-                ),
+                "messages": [
+                    AIMessage(content="<final_answer>\n<answerable>住宿500元/晚</answerable>\n</final_answer>"),
+                ],
+                "sub_queries": ["差旅报销上限？"],
+                "mastered_info": ["住宿500元/晚"],
+                "source_pool": [{"chunk_id": "id_abc", "content": "住宿500元/晚", "title": "差旅制度"}],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 2,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -185,17 +175,14 @@ class TestAgenticRAGService:
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
-                "structured_response": FinalAnswer(
-                    answerable="答案", unanswerable=None, sources=[]
-                ),
-                "state": KnowFlowAgentState(
-                    messages=[],
-                    sub_queries=[],
-                    mastered_info=[],
-                    source_pool=[],
-                    marker_to_chunk_id={},
-                    remaining_searches=3,
-                ),
+                "messages": [
+                    AIMessage(content="<final_answer>\n<answerable>答案</answerable>\n</final_answer>"),
+                ],
+                "sub_queries": [],
+                "mastered_info": [],
+                "source_pool": [],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 3,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -225,19 +212,14 @@ class TestAgenticRAGService:
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
-                "structured_response": FinalAnswer(
-                    answerable="住宿500元/晚，交通实报实销",
-                    unanswerable=None,
-                    sources=["[制度] 第3.2条", "[制度] 第4.1条"],
-                ),
-                "state": KnowFlowAgentState(
-                    messages=[],
-                    sub_queries=["q1", "q2"],
-                    mastered_info=["答1", "答2"],
-                    source_pool=[{"chunk_id": "id_a", "content": "住宿500元/晚", "title": "制度"}, {"chunk_id": "id_b", "content": "交通实报实销", "title": "制度"}],
-                    marker_to_chunk_id={},
-                    remaining_searches=1,
-                ),
+                "messages": [
+                    AIMessage(content="<final_answer>\n<answerable>住宿500元/晚，交通实报实销</answerable>\n</final_answer>"),
+                ],
+                "sub_queries": ["q1", "q2"],
+                "mastered_info": ["答1", "答2"],
+                "source_pool": [{"chunk_id": "id_a", "content": "住宿500元/晚", "title": "制度"}, {"chunk_id": "id_b", "content": "交通实报实销", "title": "制度"}],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 1,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -270,17 +252,14 @@ class TestAgenticRAGService:
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
-                "structured_response": FinalAnswer(
-                    answerable="简单答案", unanswerable=None, sources=["[文档] 引用"]
-                ),
-                "state": KnowFlowAgentState(
-                    messages=[],
-                    sub_queries=["q1"],
-                    mastered_info=["答1"],
-                    source_pool=[{"chunk_id": "id_a", "content": "简单答案", "title": "文档"}],
-                    marker_to_chunk_id={},
-                    remaining_searches=2,
-                ),
+                "messages": [
+                    AIMessage(content="<final_answer>\n<answerable>简单答案</answerable>\n</final_answer>"),
+                ],
+                "sub_queries": ["q1"],
+                "mastered_info": ["答1"],
+                "source_pool": [{"chunk_id": "id_a", "content": "简单答案", "title": "文档"}],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 2,
             }
         )
         mock_create_agent.return_value = mock_agent

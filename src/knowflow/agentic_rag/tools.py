@@ -5,6 +5,7 @@ from typing import Any
 
 from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
+from langgraph.types import Command
 
 from knowflow.contracts.retrieval import CandidateNode
 
@@ -26,6 +27,7 @@ def _assign_markers(
             "chunk_id": node.metadata.doc_id,
             "content": node.content,
             "title": node.metadata.title,
+            "source_path": node.metadata.source_path,
         }
         parts.append(
             f'    <chunk marker="{marker}" '
@@ -151,10 +153,15 @@ def make_search_knowledge_base(
     async def search_knowledge_base(
         sub_queries: list[str],
         runtime: Any,
-    ) -> str:
-        """Search the knowledge base for each sub-query (concurrent retrieval).
+    ) -> Command:
+        """检索知识库：对每个子问题进行并发检索，返回 XML 格式的 chunk 结果。
 
-        Directly mutates runtime.state. Returns XML-formatted search results.
+        参数 sub_queries 必须是一个完整的自然语言子问题列表（如
+        ["员工差旅报销上限是多少？", "超出上限由谁审批？"]），而非实体名词列表。
+        每个子问题应是一个可以独立检索、含义完整的问句。
+
+        返回格式：<search_results> 内包含 <sub_query> 元素，每个元素下
+        有 <chunks_retrieved> 数量及 <chunk marker="[cN]"> 的 XML 包裹的 chunk 内容。
         """
         state = runtime.state
 
@@ -163,7 +170,6 @@ def make_search_knowledge_base(
 
         remaining = state.get("remaining_searches", 0)
         new_remaining = max(0, remaining - 1)
-        state["remaining_searches"] = new_remaining
 
         # Batch semantic dedup
         try:
@@ -179,16 +185,18 @@ def make_search_knowledge_base(
             xml = _build_search_results_xml(
                 [], [], {}, start_offset, duplicates=duplicates
             )
-            return xml
+            return Command(update={
+                "remaining_searches": new_remaining,
+                "messages": [
+                    ToolMessage(content=xml, tool_call_id=runtime.tool_call_id)
+                ],
+            })
 
         # Append to state
         updated_sub_queries = existing_queries + new_queries
         updated_mastered = list(state.get("mastered_info", [])) + [
             "[待查证]"
         ] * len(new_queries)
-
-        state["sub_queries"] = updated_sub_queries
-        state["mastered_info"] = updated_mastered
 
         # Concurrent retrieval
         try:
@@ -202,12 +210,20 @@ def make_search_knowledge_base(
             )
         except Exception as e:
             print(f"[search_knowledge_base] retrieval failed: {e}")
-            return (
-                f"<search_results>\n"
-                f"  <error>检索失败: {e}</error>\n"
-                f"  <hint>请稍后重试，或标注相关子问题为无法回答</hint>\n"
-                f"</search_results>"
-            )
+            return Command(update={
+                "remaining_searches": new_remaining,
+                "messages": [
+                    ToolMessage(
+                        content=(
+                            f"<search_results>\n"
+                            f"  <error>检索失败: {e}</error>\n"
+                            f"  <hint>请稍后重试，或标注相关子问题为无法回答</hint>\n"
+                            f"</search_results>"
+                        ),
+                        tool_call_id=runtime.tool_call_id,
+                    )
+                ],
+            })
 
         results = [list(r[:top_n]) for r in results]
 
@@ -217,9 +233,15 @@ def make_search_knowledge_base(
             duplicates=duplicates,
         )
 
-        state["marker_to_chunk_id"] = marker_map
-
-        return xml
+        return Command(update={
+            "sub_queries": updated_sub_queries,
+            "mastered_info": updated_mastered,
+            "remaining_searches": new_remaining,
+            "marker_to_chunk_id": marker_map,
+            "messages": [
+                ToolMessage(content=xml, tool_call_id=runtime.tool_call_id)
+            ],
+        })
 
     return search_knowledge_base
 
@@ -232,10 +254,13 @@ def make_write_answer():
         answers: list[str],
         markers: list[list[str]],
         runtime: Any,
-    ) -> str:
-        """Write findings for the given sub-question indexes.
+    ) -> Command:
+        """记录检索结果：对指定索引的子问题写入答案，并关联引用的 chunk marker。
 
-        Directly mutates runtime.state. Clears old search ToolMessage content.
+        indexes: 要记录的子问题索引列表（0-based，对应草稿记忆中的 # 列）
+        answers: 各子问题的答案文本，基于检索到的 chunk 证据撰写
+        markers: 各子问题引用的 chunk marker 列表，如 [["[c0]", "[c1]"], ["[c3]"]]
+                 每个 marker 来自 search_knowledge_base 返回的 <chunk marker="...">
         """
         try:
             state = runtime.state
@@ -245,58 +270,81 @@ def make_write_answer():
             source_pool: list[dict] = list(state.get("source_pool", []))
 
             if not (len(indexes) == len(answers) == len(markers)):
-                return (
-                    f"错误: indexes({len(indexes)})、answers({len(answers)})、"
-                    f"markers({len(markers)}) 长度不一致，请重新调用"
-                )
+                return Command(update={
+                    "messages": [
+                        ToolMessage(
+                            content=(
+                                f"错误: indexes({len(indexes)})、answers({len(answers)})、"
+                                f"markers({len(markers)}) 长度不一致，请重新调用"
+                            ),
+                            tool_call_id=runtime.tool_call_id,
+                        )
+                    ],
+                })
 
             for idx, answer, marker_list in zip(indexes, answers, markers):
                 if 0 <= idx < len(master_info):
                     master_info[idx] = answer
                 else:
-                    return (
-                        f"错误: index={idx} 越界，"
-                        f"有效范围 0-{len(master_info)-1}，请修正后重试"
-                    )
+                    return Command(update={
+                        "messages": [
+                            ToolMessage(
+                                content=(
+                                    f"错误: index={idx} 越界，"
+                                    f"有效范围 0-{len(master_info)-1}，请修正后重试"
+                                ),
+                                tool_call_id=runtime.tool_call_id,
+                            )
+                        ],
+                    })
 
                 for m in marker_list:
-                    if m in marker_map:
-                        entry = marker_map[m]
+                    # Normalize marker: LLM may pass "c0" instead of "[c0]"
+                    normalized = m if "[" in m else f"[{m}]"
+                    if normalized in marker_map:
+                        entry = marker_map[normalized]
                         # Dedup by chunk_id
                         if not any(item.get("chunk_id") == entry["chunk_id"] for item in source_pool):
                             source_pool.append(entry)
 
-            # Clear old search ToolMessage content
+            # Build message updates: replace old search messages with placeholder
             messages = state.get("messages", [])
-            removals = []
-            replacements = []
+            message_updates = []
             for msg in messages:
                 if (
                     isinstance(msg, ToolMessage)
                     and getattr(msg, "name", None) == "search_knowledge_base"
                 ):
-                    removals.append(RemoveMessage(id=msg.id))
-                    replacements.append(ToolMessage(
+                    message_updates.append(RemoveMessage(id=msg.id))
+                    message_updates.append(ToolMessage(
                         content="[已记录到草稿记忆]",
                         tool_call_id=msg.tool_call_id,
                         name=msg.name,
                         id=msg.id,
                     ))
 
-            state["mastered_info"] = master_info
-            state["source_pool"] = source_pool
-            state["marker_to_chunk_id"] = {}
+            # Add the current tool's response
+            message_updates.append(ToolMessage(
+                content=f"已记录 {len(indexes)} 个子问题的掌握情况。",
+                tool_call_id=runtime.tool_call_id,
+            ))
 
-            if removals:
-                state["messages"] = removals + replacements + [
-                    m for m in messages
-                    if not (isinstance(m, ToolMessage) and getattr(m, "name", None) == "search_knowledge_base")
-                ]
-
-            return f"已记录 {len(indexes)} 个子问题的掌握情况。"
+            return Command(update={
+                "mastered_info": master_info,
+                "source_pool": source_pool,
+                "marker_to_chunk_id": {},
+                "messages": message_updates,
+            })
 
         except Exception as e:
             print(f"[write_answer] failed: {e}")
-            return f"写入失败: {e}。请重试或标注相关问题为无法回答后生成 FinalAnswer。"
+            return Command(update={
+                "messages": [
+                    ToolMessage(
+                        content=f"写入失败: {e}。请重试或标注相关问题为无法回答后生成 FinalAnswer。",
+                        tool_call_id=runtime.tool_call_id,
+                    )
+                ],
+            })
 
     return write_answer

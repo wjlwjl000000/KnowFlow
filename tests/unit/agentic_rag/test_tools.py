@@ -4,6 +4,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from langchain_core.messages import ToolMessage
+from langgraph.types import Command
+
 from knowflow.agentic_rag.tools import (
     _assign_markers,
     _build_search_results_xml,
@@ -40,6 +43,7 @@ def _make_fake_runtime(state: dict):
     """Simulate LangChain ToolRuntime with state dict."""
     runtime = MagicMock()
     runtime.state = state
+    runtime.tool_call_id = "test_call_1"
     return runtime
 
 
@@ -132,10 +136,14 @@ class TestSearchKnowledgeBase:
             search_fn(sub_queries=["差旅报销上限？"], runtime=runtime)
         )
 
-        assert state["sub_queries"] == ["差旅报销上限？"]
-        assert state["mastered_info"] == ["[待查证]"]
-        assert isinstance(result, str)
-        assert "<search_results>" in result
+        assert isinstance(result, Command)
+        assert result.update["sub_queries"] == ["差旅报销上限？"]
+        assert result.update["mastered_info"] == ["[待查证]"]
+        assert result.update["remaining_searches"] == 2
+        assert "marker_to_chunk_id" in result.update
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "<search_results>" in msgs[0].content
 
     def test_skips_duplicate_sub_queries(self) -> None:
         retrieval_service = MagicMock()
@@ -168,9 +176,10 @@ class TestSearchKnowledgeBase:
             )
         )
 
+        assert isinstance(result, Command)
         # Only "审批人是谁？" should be added
-        assert len(state["sub_queries"]) == 2
-        assert "审批人是谁？" in state["sub_queries"]
+        assert len(result.update["sub_queries"]) == 2
+        assert "审批人是谁？" in result.update["sub_queries"]
 
 
 class TestWriteAnswer:
@@ -180,8 +189,8 @@ class TestWriteAnswer:
             "mastered_info": ["[待查证]", "[待查证]"],
             "source_pool": [],
             "marker_to_chunk_id": {
-                "[c0]": {"chunk_id": "id_a", "content": "住宿原文", "title": "差旅制度"},
-                "[c1]": {"chunk_id": "id_b", "content": "审批原文", "title": "审批制度"},
+                "[c0]": {"chunk_id": "id_a", "content": "住宿原文", "title": "差旅制度", "source_path": "/docs/a.md"},
+                "[c1]": {"chunk_id": "id_b", "content": "审批原文", "title": "审批制度", "source_path": "/docs/b.md"},
             },
         }
 
@@ -195,12 +204,17 @@ class TestWriteAnswer:
             runtime=runtime,
         )
 
-        assert state["mastered_info"][0] == "住宿500元/晚"
-        assert state["mastered_info"][1] == "部门总监审批"
-        assert any(item["chunk_id"] == "id_a" for item in state["source_pool"])
-        assert any(item["chunk_id"] == "id_b" for item in state["source_pool"])
-        assert state["marker_to_chunk_id"] == {}
-        assert "已记录" in result
+        assert isinstance(result, Command)
+        assert result.update["mastered_info"][0] == "住宿500元/晚"
+        assert result.update["mastered_info"][1] == "部门总监审批"
+        assert result.update["marker_to_chunk_id"] == {}
+        assert any(item["chunk_id"] == "id_a" for item in result.update["source_pool"])
+        assert any(item["chunk_id"] == "id_b" for item in result.update["source_pool"])
+        msgs = result.update["messages"]
+        assert any(
+            isinstance(m, ToolMessage) and "已记录" in str(m.content)
+            for m in msgs
+        )
 
     def test_dedup_source_pool(self) -> None:
         state: dict = {
@@ -216,17 +230,18 @@ class TestWriteAnswer:
         write_answer_fn = make_write_answer()
         runtime = _make_fake_runtime(state)
 
-        write_answer_fn(
+        result = write_answer_fn(
             indexes=[0],
             answers=["完整答案"],
             markers=[["[c0]", "[c1]"]],
             runtime=runtime,
         )
 
+        assert isinstance(result, Command)
         # Dedup by chunk_id: id_a should appear only once
-        id_a_count = sum(1 for item in state["source_pool"] if item["chunk_id"] == "id_a")
+        id_a_count = sum(1 for item in result.update["source_pool"] if item["chunk_id"] == "id_a")
         assert id_a_count == 1
-        assert any(item["chunk_id"] == "id_b" for item in state["source_pool"])
+        assert any(item["chunk_id"] == "id_b" for item in result.update["source_pool"])
 
     def test_missing_marker_is_tolerated(self) -> None:
         state: dict = {
@@ -246,8 +261,9 @@ class TestWriteAnswer:
             runtime=runtime,
         )
 
-        assert state["mastered_info"][0] == "无法回答此问题：知识库无相关内容"
-        assert state["source_pool"] == []
+        assert isinstance(result, Command)
+        assert result.update["mastered_info"][0] == "无法回答此问题：知识库无相关内容"
+        assert result.update["source_pool"] == []
 
 
 class TestSearchKnowledgeBaseEdgeCases:
@@ -273,8 +289,8 @@ class TestSearchKnowledgeBaseEdgeCases:
         runtime = _make_fake_runtime(state)
 
         result = asyncio.run(search_fn(sub_queries=[], runtime=runtime))
-        assert isinstance(result, str)
-        assert state["remaining_searches"] == 2
+        assert isinstance(result, Command)
+        assert result.update["remaining_searches"] == 2
 
     def test_remaining_searches_decremented(self) -> None:
         retrieval_service = MagicMock()
@@ -299,11 +315,15 @@ class TestSearchKnowledgeBaseEdgeCases:
         }
         runtime = _make_fake_runtime(state)
 
-        asyncio.run(search_fn(sub_queries=["q1"], runtime=runtime))
-        assert state["remaining_searches"] == 2
+        result = asyncio.run(search_fn(sub_queries=["q1"], runtime=runtime))
+        assert result.update["remaining_searches"] == 2
 
-        asyncio.run(search_fn(sub_queries=["q2"], runtime=runtime))
-        assert state["remaining_searches"] == 1
+        # Simulate graph applying Command.update to state between calls
+        state.update({k: v for k, v in result.update.items() if k != "messages"})
+        state["remaining_searches"] = result.update["remaining_searches"]
+
+        result = asyncio.run(search_fn(sub_queries=["q2"], runtime=runtime))
+        assert result.update["remaining_searches"] == 1
 
     def test_all_duplicates_returns_valid_xml(self) -> None:
         retrieval_service = MagicMock()
@@ -330,8 +350,10 @@ class TestSearchKnowledgeBaseEdgeCases:
         result = asyncio.run(
             search_fn(sub_queries=["重复问题1", "重复问题2"], runtime=runtime)
         )
-        assert "<duplicates_skipped>" in str(result)
-        assert len(state["sub_queries"]) == 1
+        assert isinstance(result, Command)
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "<duplicates_skipped>" in msgs[0].content
 
     def test_retrieval_zero_results(self) -> None:
         retrieval_service = MagicMock()
@@ -356,8 +378,9 @@ class TestSearchKnowledgeBaseEdgeCases:
         runtime = _make_fake_runtime(state)
 
         result = asyncio.run(search_fn(sub_queries=["无结果问题"], runtime=runtime))
-        result_str = str(result)
-        assert "<chunks_retrieved>0</chunks_retrieved>" in result_str
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "<chunks_retrieved>0</chunks_retrieved>" in msgs[0].content
 
     def test_retrieval_failure_returns_error_xml(self) -> None:
         retrieval_service = MagicMock()
@@ -384,10 +407,11 @@ class TestSearchKnowledgeBaseEdgeCases:
         runtime = _make_fake_runtime(state)
 
         result = asyncio.run(search_fn(sub_queries=["q"], runtime=runtime))
-        result_str = str(result)
-        assert "<error>" in result_str
-        assert "connection refused" in result_str
-        assert state["remaining_searches"] == 2
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "<error>" in msgs[0].content
+        assert "connection refused" in msgs[0].content
+        assert result.update["remaining_searches"] == 2
 
 
 class TestWriteAnswerEdgeCases:
@@ -408,7 +432,10 @@ class TestWriteAnswerEdgeCases:
             markers=[[]],
             runtime=runtime,
         )
-        assert "越界" in result
+        assert isinstance(result, Command)
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "越界" in msgs[0].content
 
     def test_mismatched_lengths_returns_error(self) -> None:
         state: dict = {
@@ -427,7 +454,10 @@ class TestWriteAnswerEdgeCases:
             markers=[[], []],
             runtime=runtime,
         )
-        assert "长度不一致" in result
+        assert isinstance(result, Command)
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "长度不一致" in msgs[0].content
 
     def test_tool_message_clearing(self) -> None:
         from langchain_core.messages import ToolMessage, RemoveMessage
@@ -457,12 +487,17 @@ class TestWriteAnswerEdgeCases:
             runtime=runtime,
         )
 
-        assert "已记录" in result
-        # After write, messages should be updated
-        msgs = state["messages"]
+        assert isinstance(result, Command)
+        msgs = result.update["messages"]
+        # Should contain: RemoveMessage for old search msg, replacement ToolMessage,
+        # and the current ToolMessage (total ≥ 3)
         assert any(isinstance(m, RemoveMessage) for m in msgs)
         assert any(
             isinstance(m, ToolMessage)
             and m.content == "[已记录到草稿记忆]"
+            for m in msgs
+        )
+        assert any(
+            isinstance(m, ToolMessage) and "已记录" in str(m.content)
             for m in msgs
         )

@@ -1,4 +1,5 @@
 import os
+import re
 
 from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
@@ -10,6 +11,14 @@ from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState
 from knowflow.agentic_rag.prompts import load_static_prompt
 from knowflow.agentic_rag.tools import make_search_knowledge_base, make_write_answer
 from knowflow.config import AgenticRAGConfig
+
+#: Regex patterns for extracting structured output from the agent's final text.
+_ANSWERABLE_RE = re.compile(
+    r"<answerable>\s*(.*?)\s*</answerable>", re.DOTALL
+)
+_UNANSWERABLE_RE = re.compile(
+    r"<unanswerable>\s*(.*?)\s*</unanswerable>", re.DOTALL
+)
 
 
 class AgenticRAGService:
@@ -56,14 +65,17 @@ class AgenticRAGService:
         )
         write_tool = make_write_answer()
 
-        # Build agent
+        # Build agent — no response_format to avoid tool_choice conflict
+        # with providers that don't support it (e.g. DeepSeek thinking mode).
+        # Structured output (answerable / unanswerable) is extracted from the
+        # agent's final text message via XML tags; sources are injected from
+        # source_pool in post-processing.
         self._agent = create_agent(
             model=llm,
             tools=[search_tool, write_tool],
             system_prompt=load_static_prompt(),
             state_schema=KnowFlowAgentState,
             middleware=[inject_draft_memory],
-            response_format=FinalAnswer,
         )
 
     async def ask(self, question: str) -> FinalAnswer:
@@ -93,19 +105,33 @@ class AgenticRAGService:
             },
         )
 
-        # Extract structured response
-        final_answer: FinalAnswer = result["structured_response"]
-        state: KnowFlowAgentState = result.get("state")
+        # ainvoke returns the final graph state dict directly
+        state: dict = result if isinstance(result, dict) else {}
 
-        # Inject sources from source_pool into FinalAnswer
-        source_pool: list[dict] = list(state.get("source_pool", [])) if state else []
+        # Extract answerable / unanswerable from the agent's final text output.
+        # The system prompt instructs the LLM to wrap them in XML tags.
+        final_answer = self._parse_final_message(result.get("messages", []))
+
+        # Inject sources from source_pool into FinalAnswer.
+        # sources: list[str] for evaluation (backward-compatible)
+        # citations: list[dict] with structured metadata for frontend display
+        source_pool: list[dict] = list(state.get("source_pool", []))
         if source_pool:
             final_answer.sources = [item["content"] for item in source_pool]
+            final_answer.citations = [
+                {
+                    "doc_id": item["chunk_id"],
+                    "title": item["title"],
+                    "source_path": item.get("source_path", ""),
+                    "quote": item["content"],
+                }
+                for item in source_pool
+            ]
 
         # Phase 2: precipitation check
         if (
             self._knowledge_memory
-            and state is not None
+            and state
             and len(state.get("source_pool", []))
             >= self._config.knowledge_memory.min_chunk_count
         ):
@@ -114,7 +140,45 @@ class AgenticRAGService:
                 answerable=final_answer.answerable,
                 unanswerable=final_answer.unanswerable,
                 sources=final_answer.sources,
-                chunk_ids=[item["chunk_id"] for item in state.get("source_pool", [])],
+                chunk_ids=[item["chunk_id"] for item in source_pool],
             )
 
         return final_answer
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _parse_final_message(messages: list) -> FinalAnswer:
+        """Extract FinalAnswer from the agent's last AI message text.
+
+        Expects the system-prompt-instructed XML tags ``<answerable>`` and
+        ``<unanswerable>`` in the message content.  Falls back to using the
+        entire content as ``answerable`` when no tags are found.
+        """
+        # Walk backwards to find the last meaningful AI message
+        for msg in reversed(messages):
+            content = getattr(msg, "content", None)
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if getattr(msg, "type", None) not in (None, "ai"):
+                continue
+
+            m_answerable = _ANSWERABLE_RE.search(content)
+            m_unanswerable = _UNANSWERABLE_RE.search(content)
+
+            if m_answerable:
+                answerable = m_answerable.group(1).strip()
+                unanswerable = (
+                    m_unanswerable.group(1).strip() if m_unanswerable else None
+                )
+                return FinalAnswer(
+                    answerable=answerable,
+                    unanswerable=unanswerable,
+                )
+
+            # No tags found — treat the whole content as answerable
+            return FinalAnswer(answerable=content.strip())
+
+        return FinalAnswer(answerable="知识库无法回答此问题")

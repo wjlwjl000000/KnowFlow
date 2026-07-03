@@ -41,3 +41,7 @@ class FinalAnswer(BaseModel):
         default=None,
         description="[强制要求] 无需填写此字段",
     )
+    citations: list[dict] | None = Field(
+        default=None,
+        description="系统自动填充 — 结构化引用列表，前端展示用",
+    )
