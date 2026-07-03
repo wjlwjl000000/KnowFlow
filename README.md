@@ -141,8 +141,8 @@ KnowFlow 提供了一套基于 Java（Spring Cloud Gateway）的生产级网关�
 
 ```text
 Phase 1 ✅  最简通路：Nginx + Gateway + FastAPI，SSE 透传
-Phase 2 ⬜  安全加固：PostgreSQL + Redis + JWT + 限流
-Phase 3 ⬜  可观测性：Prometheus + Grafana + Loki 监控日志
+Phase 2 ✅  安全加固：PostgreSQL + Redis + JWT + 限流
+Phase 3 ✅  可观测性：Prometheus + Grafana + Loki + Alloy 监控日志
 Phase 4 ⬜  服务治理：RabbitMQ + Kubernetes（按需启动）
 ```
 

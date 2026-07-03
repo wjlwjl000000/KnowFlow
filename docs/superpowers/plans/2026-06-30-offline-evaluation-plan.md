@@ -1,6 +1,8 @@
 # 离线评估体系优化 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Status: Completed** (2026-07-03). All tasks implemented — source_pool restructured, factual_correctness evaluator added, dual-mode evaluation operational.
+
+> **For agentic workers:**** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 为 Agentic RAG 流水线建立离线评估能力，同时保留 RuntimeRAG 评估体系，统一替换 answer_relevancy 为 factual_correctness(recall)。
 

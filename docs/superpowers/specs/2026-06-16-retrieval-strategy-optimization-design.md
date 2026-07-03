@@ -1,7 +1,8 @@
 # 检索策略优化方案
 
-Status: Draft
+Status: Accepted
 Created: 2026-06-16
+Last Updated: 2026-07-03
 Owner: KnowFlow
 
 ## 概要

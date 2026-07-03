@@ -1,7 +1,7 @@
 # Agentic RAG 流水线优化设计
 
-Status: Draft
-Last Updated: 2026-06-30
+Status: Accepted
+Last Updated: 2026-07-03
 Owner: KnowFlow
 
 ## 1. 背景与动机
