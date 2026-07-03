@@ -72,16 +72,16 @@ EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 EVALUATOR_REGISTRY: dict[str, Callable] = {
     "faithfulness": lambda _fresh_llm: lambda input, output, expected, **kwargs: faithfulness_evaluator(
-        input, output, expected, metric_factory=lambda: Faithfulness(llm=_fresh_llm()), **kwargs
+        input, output, expected, metric_factory=lambda: Faithfulness(llm=_fresh_llm), **kwargs
     ),
     "context_precision": lambda _fresh_llm: lambda input, output, expected, **kwargs: context_precision_evaluator(
-        input, output, expected, metric_factory=lambda: ContextPrecisionWithReference(llm=_fresh_llm()), **kwargs
+        input, output, expected, metric_factory=lambda: ContextPrecisionWithReference(llm=_fresh_llm), **kwargs
     ),
     "context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: context_recall_evaluator(
-        input, output, expected, metric_factory=lambda: ContextRecall(llm=_fresh_llm()), **kwargs
+        input, output, expected, metric_factory=lambda: ContextRecall(llm=_fresh_llm), **kwargs
     ),
     "factual_correctness": lambda _fresh_llm: lambda input, output, expected, **kwargs: factual_correctness_evaluator(
-        input, output, expected, metric_factory=lambda: FactualCorrectness(llm=_fresh_llm(), mode="recall"), **kwargs
+        input, output, expected, metric_factory=lambda: FactualCorrectness(llm=_fresh_llm, mode="recall"), **kwargs
     ),
     "non_llm_context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: non_llm_context_recall_evaluator(
         input, output, expected, metric_factory=lambda: NonLLMContextRecall(), **kwargs
