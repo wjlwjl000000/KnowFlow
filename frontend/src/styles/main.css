@@ -235,8 +235,76 @@ body {
 .answer-text {
   font-size: var(--min-body-text);
   line-height: 1.8;
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* --- Markdown content --- */
+.answer-text h1, .answer-text h2, .answer-text h3,
+.answer-text h4, .answer-text h5, .answer-text h6 {
+  margin: 1em 0 0.5em;
+  font-weight: 600;
+}
+.answer-text h1 { font-size: 1.25em; }
+.answer-text h2 { font-size: 1.15em; }
+.answer-text h3 { font-size: 1.05em; }
+
+.answer-text p { margin: 0.5em 0; }
+.answer-text p:first-child { margin-top: 0; }
+
+.answer-text ul, .answer-text ol {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+.answer-text li { margin: 0.25em 0; }
+
+.answer-text code {
+  background: var(--color-border);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+.answer-text pre {
+  background: #f5f5f5;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  overflow-x: auto;
+  margin: 0.75em 0;
+}
+.answer-text pre code {
+  background: none;
+  padding: 0;
+}
+
+.answer-text table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 0.9em;
+}
+.answer-text th,
+.answer-text td {
+  border: 1px solid var(--color-border);
+  padding: 8px 12px;
+  text-align: left;
+}
+.answer-text th {
+  background: #f8f9fa;
+  font-weight: 600;
+}
+.answer-text tr:nth-child(even) {
+  background: #fafbfc;
+}
+
+.answer-text blockquote {
+  margin: 0.75em 0;
+  padding: 4px 16px;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+.answer-text hr {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: 1em 0;
 }
 
 .answer-empty {

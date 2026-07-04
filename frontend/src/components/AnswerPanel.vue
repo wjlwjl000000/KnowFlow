@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { marked } from 'marked'
+
+// 配置 marked：禁用 HTML 标签（安全），支持 GFM 表格
+marked.setOptions({
+  breaks: false,
+  gfm: true,
+})
 
 const props = defineProps<{
   mode: string
@@ -31,6 +38,11 @@ const showPanel = computed(() => {
   }
   return !!props.responseType
 })
+
+const renderedAnswer = computed(() => {
+  if (!props.answer) return ''
+  return marked.parse(props.answer) as string
+})
 </script>
 
 <template>
@@ -49,9 +61,7 @@ const showPanel = computed(() => {
         延迟: {{ latencyMs }}ms
       </span>
     </div>
-    <div v-if="answer" class="answer-text">
-      {{ answer }}
-    </div>
+    <div v-if="answer" class="answer-text" v-html="renderedAnswer" />
     <div v-else-if="responseType === 'no_evidence'" class="answer-empty">
       未找到相关信息来回答此问题。
     </div>

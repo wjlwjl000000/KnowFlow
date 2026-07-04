@@ -85,7 +85,7 @@ async function handleSubmit(q: string) {
       },
       onResult(e: ResultEvent) {
         requestStatus.value = e.request_status
-        currentMode.value = e.mode
+        currentMode.value = e.mode as AskMode
         responseType.value = e.response_type || null
         answer.value = e.answer
         unanswerable.value = e.unanswerable || null
