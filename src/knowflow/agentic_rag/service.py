@@ -112,7 +112,7 @@ class AgenticRAGService:
         state: dict = result if isinstance(result, dict) else {}
 
         # --- 缓存命中汇总 ---
-        _log_cache_summary(result.get("messages", []))
+        self._log_cache_summary(result.get("messages", []))
 
         # Extract answerable / unanswerable from the agent's final text output.
         # The system prompt instructs the LLM to wrap them in XML tags.
