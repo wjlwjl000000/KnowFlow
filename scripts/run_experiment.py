@@ -265,7 +265,7 @@ def _build_agentic_rag_service():
     return service, cfg
 
 
-TASK_COOLDOWN_SECONDS = 20  # Cooldown between task runs for memory settling
+TASK_COOLDOWN_SECONDS = 10  # Cooldown between task runs for memory settling
 
 
 def _make_task(service, task_func, rate_per_minute: int = 0):
