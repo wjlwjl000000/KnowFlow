@@ -82,7 +82,7 @@ class _Evaluator:
         self._args = args
         self._metric_kwargs = metric_kwargs
 
-    def evaluate(self, input, output, expected, **kwargs):
+    def __call__(self, input, output, expected, **kwargs):
         if self._metric_class is None:
             return self._evaluator_fn(input, output, expected, **kwargs)
         if self._make_llm is not None:
