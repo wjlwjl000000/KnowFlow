@@ -71,49 +71,49 @@ EXPERIMENT_DATASET_LIMIT = 48
 EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 
-def _make_named_evaluator(name: str, make_llm, metric_class, evaluator_fn, *args, **metric_kwargs):
-    """Build a named evaluator function with a fresh LLM client per call."""
-    def evaluate(input, output, expected, **kwargs):
-        if make_llm is not None:
-            llm = make_llm()
-            metric = metric_class(llm=llm, *args, **metric_kwargs)
+class _Evaluator:
+    """Phoenix-compatible evaluator with a .name attribute for display labels."""
+
+    def __init__(self, name, make_llm, metric_class, evaluator_fn, *args, **metric_kwargs):
+        self.name = name
+        self._make_llm = make_llm
+        self._metric_class = metric_class
+        self._evaluator_fn = evaluator_fn
+        self._args = args
+        self._metric_kwargs = metric_kwargs
+
+    def evaluate(self, input, output, expected, **kwargs):
+        if self._metric_class is None:
+            return self._evaluator_fn(input, output, expected, **kwargs)
+        if self._make_llm is not None:
+            llm = self._make_llm()
+            metric = self._metric_class(llm=llm, *self._args, **self._metric_kwargs)
         else:
-            metric = metric_class(*args, **metric_kwargs)
-        return evaluator_fn(input, output, expected, metric_factory=lambda: metric, **kwargs)
-    evaluate.__name__ = name
-    return evaluate
+            metric = self._metric_class(*self._args, **self._metric_kwargs)
+        return self._evaluator_fn(input, output, expected, metric_factory=lambda: metric, **kwargs)
 
 
-def _make_evaluator_registry() -> dict[str, Callable]:
-    return {
-        "faithfulness": lambda make_llm: _make_named_evaluator(
-            "faithfulness", make_llm, Faithfulness, faithfulness_evaluator,
-        ),
-        "context_precision": lambda make_llm: _make_named_evaluator(
-            "context_precision", make_llm, ContextPrecisionWithReference, context_precision_evaluator,
-        ),
-        "context_recall": lambda make_llm: _make_named_evaluator(
-            "context_recall", make_llm, ContextRecall, context_recall_evaluator,
-        ),
-        "factual_correctness": lambda make_llm: _make_named_evaluator(
-            "factual_correctness", make_llm, FactualCorrectness, factual_correctness_evaluator,
-            mode="recall",
-        ),
-        "non_llm_context_recall": lambda make_llm: _make_named_evaluator(
-            "non_llm_context_recall", None, NonLLMContextRecall, non_llm_context_recall_evaluator,
-        ),
-        "cache_hit_rate": _make_cache_hit_rate_evaluator,
-    }
-
-
-def _make_cache_hit_rate_evaluator(_=None):
-    def evaluate(input, output, expected, **kwargs):
-        return cache_hit_rate_evaluator(input, output, expected, **kwargs)
-    evaluate.__name__ = "cache_hit_rate"
-    return evaluate
-
-
-EVALUATOR_REGISTRY = _make_evaluator_registry()
+EVALUATOR_REGISTRY: dict[str, Callable] = {
+    "faithfulness": lambda make_llm: _Evaluator(
+        "faithfulness", make_llm, Faithfulness, faithfulness_evaluator,
+    ),
+    "context_precision": lambda make_llm: _Evaluator(
+        "context_precision", make_llm, ContextPrecisionWithReference, context_precision_evaluator,
+    ),
+    "context_recall": lambda make_llm: _Evaluator(
+        "context_recall", make_llm, ContextRecall, context_recall_evaluator,
+    ),
+    "factual_correctness": lambda make_llm: _Evaluator(
+        "factual_correctness", make_llm, FactualCorrectness, factual_correctness_evaluator,
+        mode="recall",
+    ),
+    "non_llm_context_recall": lambda make_llm: _Evaluator(
+        "non_llm_context_recall", None, NonLLMContextRecall, non_llm_context_recall_evaluator,
+    ),
+    "cache_hit_rate": lambda _: _Evaluator(
+        "cache_hit_rate", None, None, cache_hit_rate_evaluator,
+    ),
+}
 
 
 def _parse_reference_contexts(value: str) -> list[str]:
