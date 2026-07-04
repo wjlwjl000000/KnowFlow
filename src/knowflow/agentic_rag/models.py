@@ -1,23 +1,39 @@
+from operator import add
+from typing import Annotated, Any
+
 from pydantic import BaseModel, Field
 from langchain.agents import AgentState
+
+
+def _merge_mastered_info(left: list[str], right: list[str]) -> list[str]:
+    """Merge two mastered_info updates: right-side values overlay left at same index."""
+    result = list(left)
+    for i, val in enumerate(right):
+        if i < len(result):
+            result[i] = val
+        else:
+            result.append(val)
+    return result
+
+
+def _merge_marker_dicts(left: dict[str, dict], right: dict[str, dict]) -> dict[str, dict]:
+    """Merge marker dicts: if either is empty (clear), result is empty."""
+    if not left or not right:
+        return {}
+    return {**left, **right}
 
 
 class KnowFlowAgentState(AgentState):
     """Agent state for the agentic RAG loop.
 
-    sub_queries[i] <-> mastered_info[i] are index-aligned.
-    source_pool accumulates dict entries across rounds, each with chunk_id,
-    content, title — used by service layer to inject FinalAnswer.sources.
-    marker_to_chunk_id maps markers like [c0] to full chunk info dicts — set
-    by search_knowledge_base, consumed and cleared by write_answer.
-    remaining_searches tracks remaining allowed search calls — initialized
-    from config.max_rounds, decremented by search_knowledge_base.
+    Uses Annotated reducers so concurrent tool calls (e.g. search + write_answer
+    in the same step) can both update the same keys without conflicts.
     """
 
-    sub_queries: list[str]
-    mastered_info: list[str]
-    source_pool: list[dict]
-    marker_to_chunk_id: dict[str, dict]
+    sub_queries: Annotated[list[str], add]
+    mastered_info: Annotated[list[str], _merge_mastered_info]
+    source_pool: Annotated[list[dict], add]
+    marker_to_chunk_id: Annotated[dict[str, dict], _merge_marker_dicts]
     remaining_searches: int
 
 
