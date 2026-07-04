@@ -239,6 +239,7 @@ def make_search_knowledge_base(
             new_queries, results, marker_map, start_offset,
             duplicates=duplicates,
         )
+        print(f"\n[search_knowledge_base] markers: {list(marker_map.keys())}")
 
         return Command(update={
             "sub_queries": updated_sub_queries,
@@ -276,6 +277,14 @@ def make_write_answer():
             marker_map: dict[str, dict] = dict(state.get("marker_to_chunk_id", {}))
             source_pool: list[dict] = list(state.get("source_pool", []))
 
+            # --- 节点日志：marker → source_pool 追踪 ---
+            all_markers = [m for ml in markers for m in ml]
+            existing_ids = {item["chunk_id"] for item in source_pool}
+            print(f"\n[write_answer] indexes={indexes}")
+            print(f"  requested markers: {all_markers}")
+            print(f"  marker_map keys: {list(marker_map.keys())}")
+            print(f"  source_pool before (chunk_ids): {existing_ids}")
+
             if not (len(indexes) == len(answers) == len(markers)):
                 return Command(update={
                     "messages": [
@@ -310,9 +319,15 @@ def make_write_answer():
                     normalized = m if "[" in m else f"[{m}]"
                     if normalized in marker_map:
                         entry = marker_map[normalized]
+                        cid = entry["chunk_id"]
                         # Dedup by chunk_id
-                        if not any(item.get("chunk_id") == entry["chunk_id"] for item in source_pool):
+                        if not any(item.get("chunk_id") == cid for item in source_pool):
                             source_pool.append(entry)
+                            print(f"  {normalized} → {cid} [NEW, title={entry['title']}]")
+                        else:
+                            print(f"  {normalized} → {cid} [SKIP, already in source_pool]")
+                    else:
+                        print(f"  {normalized} → NOT FOUND in marker_map")
 
             # Build message updates: replace old search messages with placeholder
             messages = state.get("messages", [])
@@ -335,6 +350,9 @@ def make_write_answer():
                 content=f"已记录 {len(indexes)} 个子问题的掌握情况。",
                 tool_call_id=runtime.tool_call_id,
             ))
+
+            final_ids = {item["chunk_id"] for item in source_pool}
+            print(f"  source_pool after: {len(source_pool)} unique chunks, ids={final_ids}\n")
 
             return Command(update={
                 "mastered_info": master_info,
