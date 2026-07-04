@@ -64,6 +64,7 @@ class AgenticRAGService:
             dedup_llm=self._dedup_llm,
             retriever_config=retriever_config,
             query_rewriter=query_rewriter,
+            top_n=config.top_n,
         )
         write_tool = make_write_answer()
 

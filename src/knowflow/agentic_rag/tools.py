@@ -147,7 +147,7 @@ def make_search_knowledge_base(
     dedup_llm: ChatOpenAI,
     retriever_config,
     query_rewriter=None,
-    top_n: int = 8,
+    top_n: int = 3,
 ):
     """Factory: create the search_knowledge_base tool function.
 

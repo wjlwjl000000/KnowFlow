@@ -92,6 +92,7 @@ class AgenticRAGConfig(ConfigModel):
 
     enabled: bool = True
     max_rounds: int = Field(default=3, ge=1, le=10)
+    top_n: int = Field(default=3, ge=1, le=20)
     model: AgenticModelConfig
     knowledge_memory: KnowledgeMemoryConfig = Field(
         default_factory=KnowledgeMemoryConfig
