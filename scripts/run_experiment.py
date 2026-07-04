@@ -265,16 +265,25 @@ def _build_agentic_rag_service():
     return service, cfg
 
 
+TASK_COOLDOWN_SECONDS = 20  # Cooldown between task runs for memory settling
+
+
 def _make_task(service, task_func, rate_per_minute: int = 0):
     """Build the task function for Phoenix experiment.
 
-    When *rate_per_minute* > 0, each call waits so that at most N calls
-    happen per minute.  Thread-safe: Phoenix may run tasks concurrently.
+    A post-task cooldown (TASK_COOLDOWN_SECONDS) is always applied to let
+    knowledge memory operations settle.  When *rate_per_minute* > 0, an
+    additional pre-task rate-limiting delay is enforced.
     """
     task_fn = lambda example_input: task_func(example_input, service)
 
+    def _cooldown_task(example_input):
+        result = task_fn(example_input)
+        time.sleep(TASK_COOLDOWN_SECONDS)
+        return result
+
     if rate_per_minute <= 0:
-        return task_fn
+        return _cooldown_task
 
     delay = 60.0 / rate_per_minute
     lock = threading.Lock()
@@ -286,9 +295,10 @@ def _make_task(service, task_func, rate_per_minute: int = 0):
             wait = next_allowed[0] - now
             if wait > 0:
                 time.sleep(wait)
-            result = task_fn(example_input)
+        result = _cooldown_task(example_input)
+        with lock:
             next_allowed[0] = time.time() + delay
-            return result
+        return result
 
     return rate_limited_task
 
