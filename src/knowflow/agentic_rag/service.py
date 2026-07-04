@@ -111,6 +111,9 @@ class AgenticRAGService:
         # ainvoke returns the final graph state dict directly
         state: dict = result if isinstance(result, dict) else {}
 
+        # --- 缓存命中汇总 ---
+        _log_cache_summary(result.get("messages", []))
+
         # Extract answerable / unanswerable from the agent's final text output.
         # The system prompt instructs the LLM to wrap them in XML tags.
         final_answer = self._parse_final_message(result.get("messages", []))
@@ -151,6 +154,41 @@ class AgenticRAGService:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _log_cache_summary(messages: list) -> None:
+        """Print a one-line cache hit summary from all AIMessages."""
+        total_calls = 0
+        hit_calls = 0
+        total_input = 0
+        total_cached = 0
+        total_output = 0
+
+        for msg in messages:
+            usage = getattr(msg, "usage_metadata", None)
+            if not usage:
+                continue
+            total_calls += 1
+            inp = usage.get("input_tokens", 0)
+            out = usage.get("output_tokens", 0)
+            details = usage.get("input_token_details", {}) or {}
+            cached = details.get("cache_read", 0)
+
+            total_input += inp
+            total_cached += cached
+            total_output += out
+            if cached > 0:
+                hit_calls += 1
+
+        if total_calls == 0:
+            return
+
+        hit_rate = hit_calls / total_calls * 100
+        print(
+            f"[cache] {total_calls} LLM calls | "
+            f"hits={hit_calls}/{total_calls} ({hit_rate:.0f}%) | "
+            f"tokens: in={total_input} cached={total_cached} out={total_output}"
+        )
 
     @staticmethod
     def _parse_final_message(messages: list) -> FinalAnswer:
