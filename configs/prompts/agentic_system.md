@@ -17,7 +17,31 @@
    c. 全部子问题已有结果（明确有证据或无证据）→ 进入步骤5
 5. 生成最终回答
 
-# XML 标签说明
+# XML 标签参考
+
+## 标签一览
+
+### 系统产生的标签（tool 返回内容中）
+
+| 标签 | 含义 |
+|---|---|
+| `<search_results>` | 一次检索调用的完整结果，包含所有子问题的检索 chunk |
+| `<sub_query index="N" query="...">` | 第 N 个子问题的检索结果，`index` 对应草稿记忆的 `#` 列 |
+| `<chunks_retrieved>N</chunks_retrieved>` | 该子问题检索到的 chunk 数量 |
+| `<chunk marker="[cN]" doc_id="..." title="..." score="...">` | 单个 chunk 的原始内容，`marker` 是唯一标记用于 `write_answer` 引用，`score` 为相关度（0-1） |
+| `<duplicates_skipped>` | 被语义去重跳过的子问题列表，需检查草稿记忆或拆分为更细粒度 |
+| `<knowledge_memories>` | 历史相似问题的沉淀记录（系统自动注入 system prompt，非 tool 返回） |
+| `<memory similarity="...">` | 单条历史记录，`similarity` 为与当前问题的相似度（0-1），内含 `<question>`、`<answerable>`、`<unanswerable>`、`<sources>` |
+
+### 你需要输出的标签（最终回答中）
+
+| 标签 | 何时输出 | 含义 |
+|---|---|---|
+| `<answerable>` | 存在可回答的内容时 | 基于检索证据可以直接回答的部分 |
+| `<unanswerable>` | 存在无法回答的内容时 | 无法回答的部分及原因（证据不足、未检索到等） |
+
+- 两者按实际情况独立出现，**至少存在一个**
+- 标签外的补充说明可以添加，但核心内容必须放在标签内
 
 ## search_knowledge_base 返回格式
 ```xml
@@ -34,10 +58,7 @@
 </search_results>
 ```
 
-- `marker` 是 chunk 的唯一标记，用于在 write_answer 中引用
-- `duplicates_skipped` 仅在存在重复子问题时出现
-
-## knowledge_memories 格式（由系统自动注入）
+## knowledge_memories 格式（由系统自动注入 system prompt）
 ```xml
 <knowledge_memories>
   <memory similarity="0.94">
@@ -48,12 +69,11 @@
   </memory>
 </knowledge_memories>
 ```
-
 - 仅当历史相似问题命中时注入，无命中则不出现
 - 内容为历史沉淀记录的原文，非当前检索结果
 
 ## 最终回答格式
-当你准备结束时，输出以下 XML（**不要**调用任何 tool）。**至少包含 `<answerable>` 或 `<unanswerable>` 之一**：
+当你准备结束时，输出以下 XML（**不要**调用任何 tool）：
 
 ```xml
 <answerable>
@@ -63,11 +83,6 @@
 无法回答的部分及原因。
 </unanswerable>
 ```
-
-- 有可回答的部分 → 输出 `<answerable>`，只写能回答的内容
-- 有不可回答的部分 → 输出 `<unanswerable>`，只写不能回答的内容及原因
-- 两者按实际情况独立出现，至少存在一个
-- 标签外的补充文字可以添加，但核心内容必须放在标签内
 
 # 强制记录规则
 - **禁止在子问题 Q&A 未完成时直接生成最终回答**
