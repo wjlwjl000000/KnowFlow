@@ -81,6 +81,28 @@ def create_app() -> FastAPI:
     from knowflow.runtime.service import build_runtime_rag
     runtime_rag = build_runtime_rag(cfg)
 
+    # Agentic RAG service (optional — built when config has agentic_rag.enabled)
+    agentic_rag = None
+    if cfg.agentic_rag is not None and cfg.agentic_rag.enabled:
+        from knowflow.agentic_rag.service import AgenticRAGService
+        from langchain_openai import ChatOpenAI
+
+        provider = cfg.agentic_rag.model.provider
+        api_key = os.environ.get(f"{provider.upper()}_API_KEY", "")
+        base_url = os.environ.get(f"{provider.upper()}_BASE_URL", "")
+
+        agent_llm = ChatOpenAI(
+            model=cfg.agentic_rag.model.model,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        agentic_rag = AgenticRAGService(
+            retrieval_service=runtime_rag._retrieval,
+            llm=agent_llm,
+            config=cfg.agentic_rag,
+            retriever_config=cfg.retriever,
+        )
+
     # Ask repository (SQLite)
     repo = AskRepository(db_path=str(persist_dir / "ask.db"))
 
@@ -88,6 +110,7 @@ def create_app() -> FastAPI:
     ask_service = AskService(
         repo=repo,
         runtime_rag=runtime_rag,
+        agentic_rag=agentic_rag,
         phoenix=phoenix,
     )
     app.state.ask_service = ask_service

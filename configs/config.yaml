@@ -1,3 +1,7 @@
+# 本地开发：前端直连 FastAPI(:8000)，无需经过 Gateway
+server:
+  api_url: http://localhost:8000
+
 knowledge_base:
   root: knowledge_base
   registry: documents.json
@@ -49,7 +53,7 @@ evaluation:
       - factual_correctness
     agentic_rag:
       - faithfulness
-      - context_recall
+      - non_llm_context_recall
       - factual_correctness
 agentic_rag:
   enabled: true

@@ -25,10 +25,10 @@ class FinalAnswer(BaseModel):
     """Structured output the agent must produce at the end of the loop."""
 
     answerable: str = Field(
-        min_length=1,
+        default="",
         description=(
             "基于已掌握证据可以直接回答的部分。"
-            "若完全无法回答，写'当前知识库无法回答此问题'"
+            "仅当存在可回答内容时输出此标签"
         ),
     )
     unanswerable: str | None = Field(

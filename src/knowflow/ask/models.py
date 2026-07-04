@@ -18,6 +18,7 @@ class AskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(min_length=1)
+    mode: str = Field(default="runtime_rag")
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +47,7 @@ class StatusEvent(BaseModel):
 
     request_id: str
     request_status: Literal["running", "completed", "failed"]
-    stage: Literal["queued", "retrieving", "selecting_context", "building_prompt", "generating"]
+    stage: Literal["queued", "retrieving", "selecting_context", "building_prompt", "generating", "researching", "synthesizing"]
 
 
 class TraceEvent(BaseModel):
@@ -65,11 +66,14 @@ class ResultEvent(BaseModel):
 
     request_id: str
     request_status: Literal["completed"]
-    response_type: str
+    mode: str
+    response_type: str = ""
     answer: str
-    citations: list
-    total_tokens: int
-    latency_ms: int
+    citations: list = []
+    unanswerable: str | None = None
+    sources: list | None = None
+    total_tokens: int = 0
+    latency_ms: int = 0
 
 
 class AskErrorEvent(BaseModel):
@@ -102,6 +106,7 @@ class AskRequestRecord(BaseModel):
 
     request_id: str
     request_status: str
+    mode: str = "runtime_rag"
     stage: str | None
     trace_ref_json: str | None
     answer_json: str | None

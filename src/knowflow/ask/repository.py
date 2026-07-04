@@ -19,6 +19,7 @@ _CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS ask_requests (
     request_id TEXT PRIMARY KEY,
     request_status TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'runtime_rag',
     stage TEXT,
     trace_ref_json TEXT,
     answer_json TEXT,
@@ -62,14 +63,14 @@ class AskRepository:
     # CRUD
     # ------------------------------------------------------------------
 
-    def create(self, request_id: str) -> AskRequestRecord:
+    def create(self, request_id: str, mode: str = "runtime_rag") -> AskRequestRecord:
         """Insert a new request record with status="running", stage="queued"."""
         now = _now_iso()
         self._conn.execute(  # type: ignore[union-attr]
-            "INSERT INTO ask_requests (request_id, request_status, stage, "
+            "INSERT INTO ask_requests (request_id, request_status, mode, stage, "
             "trace_ref_json, answer_json, error_json, created_at, updated_at) "
-            "VALUES (?, 'running', 'queued', NULL, NULL, NULL, ?, ?)",
-            (request_id, now, now),
+            "VALUES (?, 'running', ?, 'queued', NULL, NULL, NULL, ?, ?)",
+            (request_id, mode, now, now),
         )
         self._conn.commit()  # type: ignore[union-attr]
         return self.get(request_id)  # type: ignore[return-value]

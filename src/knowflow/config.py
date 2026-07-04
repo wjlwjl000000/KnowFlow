@@ -113,7 +113,14 @@ class EvaluationConfig(ConfigModel):
     evaluator_sets: dict[str, list[str]]
 
 
+class ServerConfig(ConfigModel):
+    """API server URL — local dev 直连 FastAPI，Docker 经 Gateway."""
+
+    api_url: str = "http://localhost:8000"
+
+
 class RuntimeConfig(ConfigModel):
+    server: ServerConfig = Field(default_factory=ServerConfig)
     knowledge_base: KnowledgeBaseConfig
     parser: ParserConfig
     embedding: EmbeddingConfig

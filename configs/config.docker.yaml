@@ -1,5 +1,9 @@
 # Docker 环境配置 — 使用容器内 Linux 路径
 # 启动容器时需挂载模型目录：-v <host_models_dir>:/models
+# Docker 部署：前端 → nginx → Gateway(:8080) → FastAPI(:8000)
+server:
+  api_url: http://gateway:8080
+
 knowledge_base:
   root: knowledge_base
   registry: documents.json

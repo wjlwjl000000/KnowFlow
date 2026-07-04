@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 const props = defineProps<{
+  mode: string
   responseType: string | null
   answer: string
   totalTokens: number
@@ -22,13 +23,24 @@ const typeLabel = computed(() => {
 const typeClass = computed(() => {
   return `type-${props.responseType || 'unknown'}`
 })
+
+/** agentic_rag 模式不要求 responseType，有 answer 即可展示 */
+const showPanel = computed(() => {
+  if (props.mode === 'agentic_rag') {
+    return !!props.answer
+  }
+  return !!props.responseType
+})
 </script>
 
 <template>
-  <div v-if="responseType" class="answer-panel">
+  <div v-if="showPanel" class="answer-panel">
     <div class="answer-meta">
-      <span class="response-type-badge" :class="typeClass">
+      <span v-if="typeLabel" class="response-type-badge" :class="typeClass">
         {{ typeLabel }}
+      </span>
+      <span v-if="mode === 'agentic_rag'" class="response-type-badge type-agentic">
+        Agent 研究
       </span>
       <span v-if="totalTokens > 0" class="meta-item">
         Token: {{ totalTokens }}

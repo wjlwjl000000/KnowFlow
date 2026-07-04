@@ -10,6 +10,7 @@ import pytest
 
 from knowflow.config import ContextConfig, ResponseConfig, LLMConfig, RuntimeConfig
 from knowflow.config import (
+    EvaluationConfig,
     KnowledgeBaseConfig,
     ParserConfig,
     EmbeddingConfig,
@@ -115,6 +116,7 @@ def _make_test_config(context_window: int = 128000, top_n: int = 8, partial_evid
         ),
         phoenix=PhoenixConfig(endpoint="http://localhost:6006", project_name="test"),
         ragas=RagasConfig(metrics=["faithfulness"]),
+        evaluation=EvaluationConfig(evaluator_sets={}),
     )
 
 

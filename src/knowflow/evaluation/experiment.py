@@ -39,12 +39,7 @@ def agentic_rag_task(
     """
     result = asyncio.run(service.ask(example["user_input"]))
 
-    # Build answer: answerable + unanswerable (if present)
-    answer = result.answerable
-    if result.unanswerable:
-        answer += "\n" + result.unanswerable
-
     return AgenticTaskOutput(
-        answer=answer,
+        answer=result.answerable,
         sources=result.sources,
     ).model_dump(mode="json")

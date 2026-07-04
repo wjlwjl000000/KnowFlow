@@ -32,8 +32,8 @@ async def create_ask(
     background task; clients should stream ``/api/ask/{request_id}/events``
     for progress and results.
     """
-    record = service.create(payload.question)
-    background_tasks.add_task(service.run, record.request_id, payload.question)
+    record = service.create(payload.question, mode=payload.mode)
+    background_tasks.add_task(service.run, record.request_id, payload.question, mode=payload.mode)
     return AskAccepted(
         request_id=record.request_id,
         request_status="running",

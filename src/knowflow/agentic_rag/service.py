@@ -168,11 +168,10 @@ class AgenticRAGService:
             m_answerable = _ANSWERABLE_RE.search(content)
             m_unanswerable = _UNANSWERABLE_RE.search(content)
 
-            if m_answerable:
-                answerable = m_answerable.group(1).strip()
-                unanswerable = (
-                    m_unanswerable.group(1).strip() if m_unanswerable else None
-                )
+            answerable = m_answerable.group(1).strip() if m_answerable else ""
+            unanswerable = m_unanswerable.group(1).strip() if m_unanswerable else None
+
+            if answerable or unanswerable is not None:
                 return FinalAnswer(
                     answerable=answerable,
                     unanswerable=unanswerable,

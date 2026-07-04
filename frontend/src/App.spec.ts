@@ -7,6 +7,14 @@ import { postAsk, streamEvents } from './api/ask'
 import type { EventHandlers, StatusEvent, TraceEvent, ResultEvent } from './api/ask'
 
 vi.mock('./api/ask')
+vi.mock('./api/auth', () => ({
+  isAuthenticated: () => true,
+  logout: async () => {},
+  getAccessToken: () => 'fake-token',
+  getRefreshToken: () => null,
+  clearTokens: () => {},
+  tryRefresh: () => Promise.resolve(false),
+}))
 
 let capturedHandlers: EventHandlers | null = null
 
@@ -30,6 +38,7 @@ beforeEach(() => {
 const groundedResult: ResultEvent = {
   request_id: 'test-1',
   request_status: 'completed',
+  mode: 'runtime_rag',
   response_type: 'grounded_answer',
   answer:
     '根据《差旅报销制度》，员工出差需提前填写《出差申请表》，经部门负责人审批后，报销时需提供交通票据、住宿发票及出差申请表。',
@@ -67,8 +76,8 @@ describe('App', () => {
     const button = screen.getByRole('button', { name: '提问' })
     await userEvent.click(button)
 
-    // postAsk should have been called
-    expect(postAsk).toHaveBeenCalledWith('差旅报销需要什么材料？')
+    // postAsk should have been called with mode
+    expect(postAsk).toHaveBeenCalledWith('差旅报销需要什么材料？', 'runtime_rag')
 
     // streamEvents should have been called
     await waitFor(() => {
@@ -172,6 +181,7 @@ describe('App', () => {
       capturedHandlers?.onResult?.({
         request_id: 'test-1',
         request_status: 'completed',
+        mode: 'runtime_rag',
         response_type: 'partial_evidence',
         answer: '部分参考信息...',
         citations: [],
@@ -197,6 +207,7 @@ describe('App', () => {
       capturedHandlers?.onResult?.({
         request_id: 'test-1',
         request_status: 'completed',
+        mode: 'runtime_rag',
         response_type: 'no_evidence',
         answer: '',
         citations: [],

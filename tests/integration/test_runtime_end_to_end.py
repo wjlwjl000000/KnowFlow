@@ -20,6 +20,7 @@ from llama_index.vector_stores.chroma import ChromaVectorStore
 from knowflow.config import (
     ContextConfig,
     EmbeddingConfig,
+    EvaluationConfig,
     KnowledgeBaseConfig,
     LLMConfig,
     ParserConfig,
@@ -89,6 +90,7 @@ def _make_runtime_config(kb_root: str) -> RuntimeConfig:
         ),
         phoenix=PhoenixConfig(endpoint="http://localhost:6006", project_name="test"),
         ragas=RagasConfig(metrics=["faithfulness"]),
+        evaluation=EvaluationConfig(evaluator_sets={}),
     )
 
 

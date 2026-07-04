@@ -28,9 +28,12 @@ export interface Citation {
 export interface ResultEvent {
   request_id: string
   request_status: string
+  mode: string
   response_type: string
   answer: string
   citations: Citation[]
+  unanswerable?: string | null
+  sources?: string[] | null
   total_tokens: number
   latency_ms: number
 }
@@ -77,12 +80,12 @@ async function handle401(fn: () => Promise<Response>): Promise<Response> {
 }
 
 /** Submit a question and get back a request_id. */
-export async function postAsk(question: string): Promise<AskResponse> {
+export async function postAsk(question: string, mode: string = 'runtime_rag'): Promise<AskResponse> {
   const resp = await handle401(() =>
     fetch('/api/ask', {
       method: 'POST',
       headers: authHeaders(),
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, mode }),
     })
   )
   if (!resp.ok) {

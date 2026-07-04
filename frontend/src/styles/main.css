@@ -222,6 +222,11 @@ body {
   color: var(--color-error);
 }
 
+.type-agentic {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+
 .meta-item {
   font-size: 14px;
   color: var(--color-text-secondary);
