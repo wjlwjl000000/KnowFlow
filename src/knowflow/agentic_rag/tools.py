@@ -162,13 +162,17 @@ def make_search_knowledge_base(
     ) -> Command:
         """检索知识库：对每个子问题进行并发检索，返回 XML 格式的 chunk 结果。
 
-        sub_queries 必须是当前待查询的子问题，不做修改。
-        禁止在子问题中加入与当前任务无关的外部知识或常识。
-        每个子问题应是一个可以独立检索、含义完整的自然语言问句，
-        如 ["员工差旅报销上限是多少？", "超出上限由谁审批？"]，而非实体名词列表。
+        参数
+        - sub_queries: 当前待查询的自然语言子问题列表。必须是当前待查询的
+          原始子问题，不做修改。禁止加入与当前任务无关的外部知识或常识。
+          每个子问题应是一个可以独立检索、含义完整的问句，
+          如 ["员工差旅报销上限是多少？", "超出上限由谁审批？"]，而非实体名词列表。
 
-        返回格式：<search_results> 内包含 <sub_query> 元素，每个元素下
-        有 <chunks_retrieved> 数量及 <chunk marker="[cN]"> 的 XML 包裹的 chunk 内容。
+        返回
+        <search_results> 内包含 <sub_query> 元素，每个元素下有
+        <chunks_retrieved> 数量及 <chunk marker="[cN]"> 的 XML 包裹的 chunk 内容。
+
+        注意：runtime 参数由系统自动注入，调用时无需也不应传入。
         """
         state = runtime.state
 
@@ -264,10 +268,14 @@ def make_write_answer():
     ) -> Command:
         """记录检索结果：对指定索引的子问题写入答案，并关联引用的 chunk marker。
 
-        indexes: 要记录的子问题索引列表（0-based，对应草稿记忆中的 # 列）
-        answers: 各子问题的答案文本，基于检索到的 chunk 证据撰写
-        markers: 各子问题引用的 chunk marker 列表，如 [["[c0]", "[c1]"], ["[c3]"]]
-                 每个 marker 来自 search_knowledge_base 返回的 <chunk marker="...">
+        参数
+        - indexes: 要记录的子问题索引列表（0-based，对应草稿记忆中的 # 列）
+        - answers: 各子问题的答案文本，基于检索到的 chunk 证据撰写
+        - markers: 各子问题引用的 chunk marker 列表，
+          如 [["[c0]", "[c1]"], ["[c3]"]]
+          每个 marker 来自 search_knowledge_base 返回的 <chunk marker="...">
+
+        注意：runtime 参数由系统自动注入，调用时无需也不应传入。
         """
         try:
             state = runtime.state
