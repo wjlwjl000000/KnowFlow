@@ -72,19 +72,19 @@ EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 
 EVALUATOR_REGISTRY: dict[str, Callable] = {
-    "faithfulness": lambda _fresh_llm: lambda input, output, expected, **kwargs: faithfulness_evaluator(
-        input, output, expected, metric_factory=lambda: Faithfulness(llm=_fresh_llm), **kwargs
+    "faithfulness": lambda make_llm: lambda input, output, expected, **kwargs: faithfulness_evaluator(
+        input, output, expected, metric_factory=lambda: Faithfulness(llm=make_llm()), **kwargs
     ),
-    "context_precision": lambda _fresh_llm: lambda input, output, expected, **kwargs: context_precision_evaluator(
-        input, output, expected, metric_factory=lambda: ContextPrecisionWithReference(llm=_fresh_llm), **kwargs
+    "context_precision": lambda make_llm: lambda input, output, expected, **kwargs: context_precision_evaluator(
+        input, output, expected, metric_factory=lambda: ContextPrecisionWithReference(llm=make_llm()), **kwargs
     ),
-    "context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: context_recall_evaluator(
-        input, output, expected, metric_factory=lambda: ContextRecall(llm=_fresh_llm), **kwargs
+    "context_recall": lambda make_llm: lambda input, output, expected, **kwargs: context_recall_evaluator(
+        input, output, expected, metric_factory=lambda: ContextRecall(llm=make_llm()), **kwargs
     ),
-    "factual_correctness": lambda _fresh_llm: lambda input, output, expected, **kwargs: factual_correctness_evaluator(
-        input, output, expected, metric_factory=lambda: FactualCorrectness(llm=_fresh_llm, mode="recall"), **kwargs
+    "factual_correctness": lambda make_llm: lambda input, output, expected, **kwargs: factual_correctness_evaluator(
+        input, output, expected, metric_factory=lambda: FactualCorrectness(llm=make_llm(), mode="recall"), **kwargs
     ),
-    "non_llm_context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: non_llm_context_recall_evaluator(
+    "non_llm_context_recall": lambda make_llm: lambda input, output, expected, **kwargs: non_llm_context_recall_evaluator(
         input, output, expected, metric_factory=lambda: NonLLMContextRecall(), **kwargs
     ),
     "cache_hit_rate": lambda _: lambda input, output, expected, **kwargs: cache_hit_rate_evaluator(
@@ -244,7 +244,7 @@ def main(mode: str = "runtime_rag") -> None:
         raise ValueError(f"Unknown mode: {mode!r}. Expected 'runtime_rag' or 'agentic_rag'")
 
     print("Loading dataset...")
-    csv_path = Path("knowledge_base/.csv")
+    csv_path = Path("knowledge_base/test.csv")
     examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
     print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
@@ -285,12 +285,11 @@ def main(mode: str = "runtime_rag") -> None:
     print(f"Running experiment (rate: {EXPERIMENT_RATE_PER_MINUTE}/min, mode: {mode})...")
     task = _make_task(service, task_func, rate_per_minute=EXPERIMENT_RATE_PER_MINUTE)
 
-    # Build evaluators from the registry based on config's evaluator set
-    # Phoenix runs evaluations concurrently in a thread pool.  Ragas .score()
-    # internally calls asyncio.run(ascore()) which triggers agenerate() on the
-    # LLM.  Create a single shared LLM instance; each evaluator's metric factory
-    # creates a fresh metric per call, avoiding cross-thread conflicts.
-    _fresh_llm_instance = _make_ragas_llm(
+    # Build evaluators from the registry based on config's evaluator set.
+    # Phoenix runs evaluations concurrently in a thread pool.  httpx.AsyncClient
+    # is NOT thread-safe when shared, so each evaluator invocation creates its
+    # own LLM client via a factory to avoid "client has been closed" races.
+    _fresh_llm_factory = lambda: _make_ragas_llm(
         model="deepseek-v4-flash",
         api_key_env="DEEPSEEK_API_KEY",
         base_url_env="DEEPSEEK_BASE_URL",
@@ -301,7 +300,7 @@ def main(mode: str = "runtime_rag") -> None:
     for name in evaluator_set:
         if name in EVALUATOR_REGISTRY:
             factory = EVALUATOR_REGISTRY[name]
-            evaluators.append(factory(_fresh_llm_instance))
+            evaluators.append(factory(_fresh_llm_factory))
         else:
             print(f"  Warning: unknown evaluator '{name}' — skipping")
 
