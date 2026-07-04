@@ -244,7 +244,7 @@ def main(mode: str = "runtime_rag") -> None:
         raise ValueError(f"Unknown mode: {mode!r}. Expected 'runtime_rag' or 'agentic_rag'")
 
     print("Loading dataset...")
-    csv_path = Path("knowledge_base/evaluation_dataset.csv")
+    csv_path = Path("knowledge_base/.csv")
     examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
     print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
@@ -266,8 +266,8 @@ def main(mode: str = "runtime_rag") -> None:
     print(f"Connecting to Phoenix at {endpoint}...")
     client = Client(base_url=endpoint)
 
-    # Look up or create dataset by fixed name
-    ds_name = project_name
+    # Look up or create dataset — name follows CSV file stem
+    ds_name = csv_path.stem
     print(f"Looking up dataset '{ds_name}' in Phoenix...")
     existing = client.datasets.list()
     ds_dict = next((d for d in existing if d["name"] == ds_name), None)
