@@ -146,9 +146,15 @@ def make_search_knowledge_base(
     retrieval_service,
     dedup_llm: ChatOpenAI,
     retriever_config,
+    query_rewriter=None,
     top_n: int = 8,
 ):
-    """Factory: create the search_knowledge_base tool function."""
+    """Factory: create the search_knowledge_base tool function.
+
+    When *query_rewriter* is provided and enabled, each sub_query is
+    rewritten for the BM25/keyword channel while the original is used
+    for the vector channel (dual-path retrieval).
+    """
 
     async def search_knowledge_base(
         sub_queries: list[str],
@@ -156,9 +162,10 @@ def make_search_knowledge_base(
     ) -> Command:
         """检索知识库：对每个子问题进行并发检索，返回 XML 格式的 chunk 结果。
 
-        参数 sub_queries 必须是一个完整的自然语言子问题列表（如
-        ["员工差旅报销上限是多少？", "超出上限由谁审批？"]），而非实体名词列表。
-        每个子问题应是一个可以独立检索、含义完整的问句。
+        sub_queries 必须是当前待查询的子问题，不做修改。
+        禁止在子问题中加入与当前任务无关的外部知识或常识。
+        每个子问题应是一个可以独立检索、含义完整的自然语言问句，
+        如 ["员工差旅报销上限是多少？", "超出上限由谁审批？"]，而非实体名词列表。
 
         返回格式：<search_results> 内包含 <sub_query> 元素，每个元素下
         有 <chunks_retrieved> 数量及 <chunk marker="[cN]"> 的 XML 包裹的 chunk 内容。
@@ -203,7 +210,7 @@ def make_search_knowledge_base(
             results = await asyncio.gather(
                 *[
                     retrieval_service.retrieve_async(
-                        q, config=retriever_config, rewriter=None,
+                        q, config=retriever_config, rewriter=query_rewriter,
                     )
                     for q in new_queries
                 ]

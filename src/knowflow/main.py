@@ -96,11 +96,17 @@ def create_app() -> FastAPI:
             api_key=api_key,
             base_url=base_url,
         )
+
+        # Query rewriter for BM25/keyword channel in dual-path retrieval
+        from knowflow.retrieval.service import QueryRewriter
+        query_rewriter = QueryRewriter(cfg.query_rewriter) if cfg.query_rewriter.enabled else None
+
         agentic_rag = AgenticRAGService(
             retrieval_service=runtime_rag._retrieval,
             llm=agent_llm,
             config=cfg.agentic_rag,
             retriever_config=cfg.retriever,
+            query_rewriter=query_rewriter,
         )
 
     # Ask repository (SQLite)

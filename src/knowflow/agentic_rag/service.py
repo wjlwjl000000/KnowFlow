@@ -41,6 +41,7 @@ class AgenticRAGService:
         config: AgenticRAGConfig,
         retriever_config,
         *,
+        query_rewriter=None,
         knowledge_memory: "KnowledgeMemoryService | None" = None,
     ) -> None:
         self._config = config
@@ -62,6 +63,7 @@ class AgenticRAGService:
             retrieval_service=retrieval_service,
             dedup_llm=self._dedup_llm,
             retriever_config=retriever_config,
+            query_rewriter=query_rewriter,
         )
         write_tool = make_write_answer()
 
