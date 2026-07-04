@@ -16,7 +16,9 @@ def _context_contents(output: dict[str, Any]) -> list[str]:
     if output.get("sources") is not None:
         return output["sources"]
     # RuntimeRAG path (existing logic)
-    return [context["content"] for context in output["selected_context"]]
+    if "selected_context" in output:
+        return [context["content"] for context in output["selected_context"]]
+    return []
 
 
 def _close_async_client(obj: Any) -> None:
