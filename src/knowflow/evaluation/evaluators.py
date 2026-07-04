@@ -49,16 +49,13 @@ def _close_metric_clients(metric: Any) -> None:
 
 def _score(metric_factory: MetricFactory, **inputs: Any) -> float:
     metric = metric_factory()
-    try:
-        # Metrics with a sync .score() method (legacy / LLM-based) return a
-        # MetricResult with a .value attribute.
-        if hasattr(metric, "score"):
-            return float(metric.score(**inputs).value)
-        # SingleTurnMetric subclasses (e.g. NonLLMContextRecall) only expose
-        # _ascore(row, callbacks) which returns float directly.
-        return float(asyncio.run(metric._ascore(row=inputs, callbacks=None)))
-    finally:
-        _close_metric_clients(metric)
+    # Metrics with a sync .score() method (legacy / LLM-based) return a
+    # MetricResult with a .value attribute.
+    if hasattr(metric, "score"):
+        return float(metric.score(**inputs).value)
+    # SingleTurnMetric subclasses (e.g. NonLLMContextRecall) only expose
+    # _ascore(row, callbacks) which returns float directly.
+    return float(asyncio.run(metric._ascore(row=inputs, callbacks=None)))
 
 
 def faithfulness_evaluator(
