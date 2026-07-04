@@ -71,61 +71,64 @@ EXPERIMENT_DATASET_LIMIT = 48
 EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 
+from phoenix.evals import create_evaluator
+
+
 # ---------------------------------------------------------------------------
-# Evaluator builders — one per metric so every evaluator function gets a
-# unique __qualname__.  Phoenix deduplicates by __qualname__, so a shared
-# factory would collapse all evaluators into one.
+# Evaluator builders — one per metric.
+# Uses Phoenix's create_evaluator(name=...) so the .name attribute is set
+# and the Experiments UI displays the correct label.
 # ---------------------------------------------------------------------------
 
 
 def _make_faithfulness(make_llm):
+    @create_evaluator(name="faithfulness", kind="LLM")
     def evaluate(input, output, expected, **kwargs):
         llm = make_llm()
         metric = Faithfulness(llm=llm)
         return faithfulness_evaluator(input, output, expected, metric_factory=lambda: metric, **kwargs)
-    evaluate.__name__ = "faithfulness"
     return evaluate
 
 
 def _make_context_precision(make_llm):
+    @create_evaluator(name="context_precision", kind="LLM")
     def evaluate(input, output, expected, **kwargs):
         llm = make_llm()
         metric = ContextPrecisionWithReference(llm=llm)
         return context_precision_evaluator(input, output, expected, metric_factory=lambda: metric, **kwargs)
-    evaluate.__name__ = "context_precision"
     return evaluate
 
 
 def _make_context_recall(make_llm):
+    @create_evaluator(name="context_recall", kind="LLM")
     def evaluate(input, output, expected, **kwargs):
         llm = make_llm()
         metric = ContextRecall(llm=llm)
         return context_recall_evaluator(input, output, expected, metric_factory=lambda: metric, **kwargs)
-    evaluate.__name__ = "context_recall"
     return evaluate
 
 
 def _make_factual_correctness(make_llm):
+    @create_evaluator(name="factual_correctness", kind="LLM")
     def evaluate(input, output, expected, **kwargs):
         llm = make_llm()
         metric = FactualCorrectness(llm=llm, mode="recall")
         return factual_correctness_evaluator(input, output, expected, metric_factory=lambda: metric, **kwargs)
-    evaluate.__name__ = "factual_correctness"
     return evaluate
 
 
 def _make_non_llm_context_recall(make_llm):
+    @create_evaluator(name="non_llm_context_recall", kind="CODE")
     def evaluate(input, output, expected, **kwargs):
         metric = NonLLMContextRecall()
         return non_llm_context_recall_evaluator(input, output, expected, metric_factory=lambda: metric, **kwargs)
-    evaluate.__name__ = "non_llm_context_recall"
     return evaluate
 
 
 def _make_cache_hit_rate(_=None):
+    @create_evaluator(name="cache_hit_rate", kind="CODE")
     def evaluate(input, output, expected, **kwargs):
         return cache_hit_rate_evaluator(input, output, expected, **kwargs)
-    evaluate.__name__ = "cache_hit_rate"
     return evaluate
 
 
