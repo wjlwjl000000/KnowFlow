@@ -37,6 +37,17 @@ warnings.filterwarnings(
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
+# Suppress "Event loop is closed" noise during httpx client cleanup at shutdown.
+# Ragas .score() creates asyncio.run() → evaluation finishes → httpx tries to
+# aclose on a terminated loop.  Harmless — connections are already dead.
+def _quiet_event_loop(loop, context):
+    exc = context.get("exception")
+    if isinstance(exc, RuntimeError) and "Event loop is closed" in str(exc):
+        return
+    loop.default_exception_handler(context)
+
+asyncio.get_event_loop_policy().get_event_loop().set_exception_handler(_quiet_event_loop)
+
 import pandas as pd
 from dotenv import load_dotenv
 load_dotenv()
@@ -292,8 +303,12 @@ def main(mode: str = "runtime_rag") -> None:
     if mode not in ("runtime_rag", "agentic_rag"):
         raise ValueError(f"Unknown mode: {mode!r}. Expected 'runtime_rag' or 'agentic_rag'")
 
+    # Load config early — needed for dataset path
+    cfg = load_runtime_config("configs/config.yaml")
+
     print("Loading dataset...")
-    csv_path = Path("knowledge_base/test.csv")
+    kb_root = Path(cfg.knowledge_base.root)
+    csv_path = kb_root / cfg.knowledge_base.dataset
     examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
     print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
 
