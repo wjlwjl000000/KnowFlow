@@ -27,7 +27,7 @@ class TestExitPrompt:
     def test_contains_key_instructions(self) -> None:
         exit_prompt = get_exit_prompt()
         assert "检索轮数已达上限" in exit_prompt
-        assert "<final_answer>" in exit_prompt
+        assert "FinalAnswer" in exit_prompt
         assert "不得再调用任何 tool" in exit_prompt
 
 

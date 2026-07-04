@@ -37,17 +37,6 @@ warnings.filterwarnings(
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-# Suppress "Event loop is closed" noise during httpx client cleanup at shutdown.
-# Ragas .score() creates asyncio.run() → evaluation finishes → httpx tries to
-# aclose on a terminated loop.  Harmless — connections are already dead.
-def _quiet_event_loop(loop, context):
-    exc = context.get("exception")
-    if isinstance(exc, RuntimeError) and "Event loop is closed" in str(exc):
-        return
-    loop.default_exception_handler(context)
-
-asyncio.get_event_loop_policy().get_event_loop().set_exception_handler(_quiet_event_loop)
-
 import pandas as pd
 from dotenv import load_dotenv
 load_dotenv()
@@ -310,6 +299,16 @@ def main(mode: str = "runtime_rag") -> None:
     - ``"runtime_rag"``: RuntimeRAGService + rag_task + runtime_rag evaluator set
     - ``"agentic_rag"``: AgenticRAGService + agentic_rag_task + agentic_rag evaluator set
     """
+    # Suppress "Event loop is closed" noise during httpx client cleanup at shutdown
+    def _quiet_event_loop(loop, context):
+        exc = context.get("exception")
+        if isinstance(exc, RuntimeError) and "Event loop is closed" in str(exc):
+            return
+        loop.default_exception_handler(context)
+
+    loop = asyncio.get_event_loop_policy().get_event_loop()
+    loop.set_exception_handler(_quiet_event_loop)
+
     if mode not in ("runtime_rag", "agentic_rag"):
         raise ValueError(f"Unknown mode: {mode!r}. Expected 'runtime_rag' or 'agentic_rag'")
 

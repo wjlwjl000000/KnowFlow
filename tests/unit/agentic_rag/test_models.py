@@ -72,9 +72,11 @@ class TestFinalAnswer:
         assert fa.unanswerable == "审批人信息未找到"
         assert len(fa.sources) == 1
 
-    def test_answerable_must_not_be_empty(self) -> None:
-        with pytest.raises(ValidationError):
-            FinalAnswer(answerable="")
+    def test_answerable_empty_string_is_allowed(self) -> None:
+        """answerable may be empty when only unanswerable is present."""
+        fa = FinalAnswer(answerable="", unanswerable="完全无法回答")
+        assert fa.answerable == ""
+        assert fa.unanswerable == "完全无法回答"
 
     def test_unanswerable_defaults_to_none(self) -> None:
         fa = FinalAnswer(answerable="可以回答")

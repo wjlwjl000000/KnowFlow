@@ -152,23 +152,5 @@ def test_context_recall_evaluator_uses_reference_answer() -> None:
     }]
 
 
-def test_evaluator_closes_metric_async_client() -> None:
-    metric = FakeMetricWithAsyncClient()
-
-    result = faithfulness_evaluator(
-        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
-    )
-
-    assert result == 0.75
-    assert metric.client.closed is True
-
-
-def test_evaluator_ignores_async_client_close_failure() -> None:
-    metric = FakeMetricWithFailingAsyncClient()
-
-    result = faithfulness_evaluator(
-        INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
-    )
-
-    assert result == 0.75
-    assert metric.client.close_attempted is True
+# _close_metric_clients removed — evaluators no longer close shared clients
+# per call (was causing race conditions with Phoenix concurrent evaluation).
