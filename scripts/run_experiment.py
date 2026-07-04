@@ -55,6 +55,7 @@ from ragas.metrics import NonLLMContextRecall
 
 from knowflow.config import load_runtime_config
 from knowflow.evaluation.evaluators import (
+    cache_hit_rate_evaluator,
     context_precision_evaluator,
     context_recall_evaluator,
     factual_correctness_evaluator,
@@ -85,6 +86,9 @@ EVALUATOR_REGISTRY: dict[str, Callable] = {
     ),
     "non_llm_context_recall": lambda _fresh_llm: lambda input, output, expected, **kwargs: non_llm_context_recall_evaluator(
         input, output, expected, metric_factory=lambda: NonLLMContextRecall(), **kwargs
+    ),
+    "cache_hit_rate": lambda _: lambda input, output, expected, **kwargs: cache_hit_rate_evaluator(
+        input, output, expected, **kwargs
     ),
 }
 

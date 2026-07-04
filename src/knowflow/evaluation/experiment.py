@@ -33,13 +33,14 @@ def agentic_rag_task(
     example: dict[str, Any],
     service: Any,
 ) -> dict[str, Any]:
-    """Call AgenticRAGService.ask() and return a structured result for evaluation.
-
-    Constructs answer from answerable + unanswerable, extracts sources as-is.
-    """
+    """Call AgenticRAGService.ask() and return a structured result for evaluation."""
     result = asyncio.run(service.ask(example["user_input"]))
+
+    stats = service.last_cache_stats
+    hit_rate = (stats["hit_rate"] / 100) if stats else None
 
     return AgenticTaskOutput(
         answer=result.answerable,
         sources=result.sources,
+        cache_hit_rate=hit_rate,
     ).model_dump(mode="json")

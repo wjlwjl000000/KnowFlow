@@ -55,6 +55,7 @@ evaluation:
       - faithfulness
       - non_llm_context_recall
       - factual_correctness
+      - cache_hit_rate
 agentic_rag:
   enabled: true
   max_rounds: 3

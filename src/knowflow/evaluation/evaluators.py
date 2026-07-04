@@ -158,3 +158,16 @@ def non_llm_context_recall_evaluator(
         retrieved_contexts=_context_contents(output),
         reference_contexts=expected["reference_contexts"],
     )
+
+
+def cache_hit_rate_evaluator(
+    input: dict[str, Any],
+    output: dict[str, Any],
+    expected: dict[str, Any],
+    **kwargs: Any,
+) -> float:
+    """Return the agent LLM cache hit rate (0-1) for this request.
+
+    No LLM required — reads directly from AgenticTaskOutput.cache_hit_rate.
+    """
+    return float(output.get("cache_hit_rate", 0.0))

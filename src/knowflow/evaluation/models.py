@@ -68,3 +68,4 @@ class AgenticTaskOutput(BaseModel):
 
     answer: str
     sources: list[str] | None
+    cache_hit_rate: float | None = None

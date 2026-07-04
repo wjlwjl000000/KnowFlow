@@ -50,6 +50,9 @@ class AgenticRAGService:
         self._retriever_config = retriever_config
         self._knowledge_memory = knowledge_memory
 
+        # Per-request cache stats (reset each ask())
+        self._last_cache_stats: dict | None = None
+
         # Dedup LLM — lightweight model from env (few-shot batch prompt)
         dedup_model = os.environ.get("SUNFEI_MODEL", "lite")
         self._dedup_llm = ChatOpenAI(
@@ -152,12 +155,20 @@ class AgenticRAGService:
         return final_answer
 
     # ------------------------------------------------------------------
+    # Cache stats
+    # ------------------------------------------------------------------
+
+    @property
+    def last_cache_stats(self) -> dict | None:
+        """Per-request cache hit stats from the last ask() call."""
+        return self._last_cache_stats
+
+    # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _log_cache_summary(messages: list) -> None:
-        """Print a one-line cache hit summary from all AIMessages."""
+    def _log_cache_summary(self, messages: list) -> None:
+        """Aggregate usage_metadata across all AIMessages, print and cache stats."""
         total_calls = 0
         hit_calls = 0
         total_input = 0
@@ -181,6 +192,7 @@ class AgenticRAGService:
                 hit_calls += 1
 
         if total_calls == 0:
+            self._last_cache_stats = None
             return
 
         hit_rate = hit_calls / total_calls * 100
@@ -189,6 +201,15 @@ class AgenticRAGService:
             f"hits={hit_calls}/{total_calls} ({hit_rate:.0f}%) | "
             f"tokens: in={total_input} cached={total_cached} out={total_output}"
         )
+
+        self._last_cache_stats = {
+            "calls": total_calls,
+            "hits": hit_calls,
+            "hit_rate": hit_rate,
+            "input_tokens": total_input,
+            "cached_tokens": total_cached,
+            "output_tokens": total_output,
+        }
 
     @staticmethod
     def _parse_final_message(messages: list) -> FinalAnswer:
