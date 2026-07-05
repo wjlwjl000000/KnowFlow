@@ -1,48 +1,26 @@
 from langchain.agents.middleware import dynamic_prompt
 
-from knowflow.agentic_rag.prompts import (
-    format_draft_memory,
-    format_memories_xml,
-    get_exit_prompt,
-)
+from knowflow.agentic_rag.prompts import format_memories_xml
 
 
 def build_system_prompt(base_prompt: str, state: dict, context: dict) -> str:
-    """Core prompt-building logic, testable without the middleware framework.
+    """Append knowledge_memories to the static system prompt.
 
-    Appends (in order):
-    1. Draft memory table (sub_queries + mastered_info from state)
-    2. Knowledge memory XML (from context, if any hits)
-    3. Exit prompt (when state.remaining_searches <= 0)
+    Draft memory and exit prompt are no longer injected here — they
+    are returned by write_answer as part of ToolMessage content.
     """
     result = base_prompt
 
-    # 1. Draft memory
-    draft = format_draft_memory(
-        state.get("sub_queries", []),
-        state.get("mastered_info", []),
-    )
-    if draft:
-        result += "\n\n" + draft
-
-    # 2. Knowledge memory (pre-queried by service, placed in context)
     memories = context.get("knowledge_memories")
     if memories:
         result += "\n\n" + format_memories_xml(memories)
-
-    # 3. Exit prompt — check remaining_searches from state
-    if state.get("remaining_searches", 0) <= 0:
-        result += get_exit_prompt()
 
     return result
 
 
 @dynamic_prompt
 def inject_draft_memory(request):
-    """Middleware that runs before each LLM call.
-
-    Delegates to build_system_prompt for the actual logic.
-    """
+    """Middleware that appends knowledge_memories before each LLM call."""
     return build_system_prompt(
         base_prompt=request.system_prompt,
         state=request.state,

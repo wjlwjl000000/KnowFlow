@@ -24,39 +24,6 @@ def _make_context(
 
 
 class TestBuildSystemPrompt:
-    def test_appends_draft_memory_when_state_has_sub_queries(self) -> None:
-        state = _make_state(
-            sub_queries=["差旅报销上限？"],
-            mastered_info=["住宿500元/晚"],
-        )
-        result = build_system_prompt("BASE_PROMPT", state, _make_context())
-        assert "BASE_PROMPT" in result
-        assert "## 草稿记忆" in result
-        assert "差旅报销上限？" in result
-        assert "住宿500元/晚" in result
-
-    def test_no_draft_memory_when_empty_state(self) -> None:
-        state = _make_state(sub_queries=[], mastered_info=[])
-        result = build_system_prompt("BASE_PROMPT", state, _make_context())
-        assert "BASE_PROMPT" in result
-        assert "## 草稿记忆" not in result
-
-    def test_exit_prompt_when_remaining_searches_zero(self) -> None:
-        state = _make_state(remaining_searches=0)
-        result = build_system_prompt("BASE_PROMPT", state, _make_context())
-        assert "检索轮数已达上限" in result
-        assert "不得再调用任何 tool" in result
-
-    def test_exit_prompt_when_remaining_searches_negative(self) -> None:
-        state = _make_state(remaining_searches=-1)
-        result = build_system_prompt("BASE_PROMPT", state, _make_context())
-        assert "检索轮数已达上限" in result
-
-    def test_no_exit_prompt_when_remaining_searches_positive(self) -> None:
-        state = _make_state(remaining_searches=2)
-        result = build_system_prompt("BASE_PROMPT", state, _make_context())
-        assert "检索轮数已达上限" not in result
-
     def test_injects_knowledge_memory_when_query_hits(self) -> None:
         state = _make_state()
         ctx = _make_context(knowledge_memories=[
@@ -85,6 +52,4 @@ class TestBuildSystemPrompt:
         )
         result = build_system_prompt("BASE_PROMPT", state, _make_context())
         assert "BASE_PROMPT" in result
-        assert "## 草稿记忆" not in result
         assert "<knowledge_memories>" not in result
-        assert "检索轮数已达上限" not in result
