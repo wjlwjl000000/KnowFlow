@@ -41,6 +41,7 @@ class AgenticRAGService:
         config: AgenticRAGConfig,
         retriever_config,
         *,
+        query_rewriter=None,
         knowledge_memory: "KnowledgeMemoryService | None" = None,
     ) -> None:
         self._config = config
@@ -48,6 +49,9 @@ class AgenticRAGService:
         self._retrieval_service = retrieval_service
         self._retriever_config = retriever_config
         self._knowledge_memory = knowledge_memory
+
+        # Per-request cache stats (reset each ask())
+        self._last_cache_stats: dict | None = None
 
         # Dedup LLM — lightweight model from env (few-shot batch prompt)
         dedup_model = os.environ.get("SUNFEI_MODEL", "lite")
@@ -62,6 +66,8 @@ class AgenticRAGService:
             retrieval_service=retrieval_service,
             dedup_llm=self._dedup_llm,
             retriever_config=retriever_config,
+            query_rewriter=query_rewriter,
+            top_n=config.top_n,
         )
         write_tool = make_write_answer()
 
@@ -108,6 +114,9 @@ class AgenticRAGService:
         # ainvoke returns the final graph state dict directly
         state: dict = result if isinstance(result, dict) else {}
 
+        # --- 缓存命中汇总 ---
+        self._log_cache_summary(result.get("messages", []))
+
         # Extract answerable / unanswerable from the agent's final text output.
         # The system prompt instructs the LLM to wrap them in XML tags.
         final_answer = self._parse_final_message(result.get("messages", []))
@@ -146,8 +155,59 @@ class AgenticRAGService:
         return final_answer
 
     # ------------------------------------------------------------------
+    # Cache stats
+    # ------------------------------------------------------------------
+
+    @property
+    def last_cache_stats(self) -> dict | None:
+        """Per-request cache hit stats from the last ask() call."""
+        return self._last_cache_stats
+
+    # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _log_cache_summary(self, messages: list) -> None:
+        """Aggregate usage_metadata across all AIMessages, print token-level cache stats."""
+        total_calls = 0
+        total_input = 0
+        total_cached = 0
+        total_output = 0
+
+        for msg in messages:
+            usage = getattr(msg, "usage_metadata", None)
+            if not usage:
+                continue
+            total_calls += 1
+            inp = usage.get("input_tokens", 0)
+            out = usage.get("output_tokens", 0)
+            details = usage.get("input_token_details", {}) or {}
+            cached = details.get("cache_read", 0)
+
+            total_input += inp
+            total_cached += cached
+            total_output += out
+
+        if total_calls == 0:
+            self._last_cache_stats = None
+            return
+
+        cache_hit_rate = (
+            total_cached / total_input * 100 if total_input > 0 else 0
+        )
+        print(
+            f"[cache] {total_calls} LLM calls | "
+            f"tokens: in={total_input} cached={total_cached} out={total_output} "
+            f"({cache_hit_rate:.0f}%)"
+        )
+
+        self._last_cache_stats = {
+            "calls": total_calls,
+            "input_tokens": total_input,
+            "cached_tokens": total_cached,
+            "output_tokens": total_output,
+            "cache_hit_rate": cache_hit_rate,
+        }
 
     @staticmethod
     def _parse_final_message(messages: list) -> FinalAnswer:
@@ -168,11 +228,10 @@ class AgenticRAGService:
             m_answerable = _ANSWERABLE_RE.search(content)
             m_unanswerable = _UNANSWERABLE_RE.search(content)
 
-            if m_answerable:
-                answerable = m_answerable.group(1).strip()
-                unanswerable = (
-                    m_unanswerable.group(1).strip() if m_unanswerable else None
-                )
+            answerable = m_answerable.group(1).strip() if m_answerable else ""
+            unanswerable = m_unanswerable.group(1).strip() if m_unanswerable else None
+
+            if answerable or unanswerable is not None:
                 return FinalAnswer(
                     answerable=answerable,
                     unanswerable=unanswerable,
