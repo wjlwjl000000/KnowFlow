@@ -102,7 +102,7 @@ class AgenticRAGService:
         # Run agent — remaining_searches initialised from config.max_rounds
         result = await self._agent.ainvoke(
             {
-                "messages": [HumanMessage(content=question)],
+                "messages": [HumanMessage(content=f"<user_question>{question}</user_question>")],
                 "remaining_searches": self._config.max_rounds,
             },
             context={
