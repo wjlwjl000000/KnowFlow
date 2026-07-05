@@ -13,15 +13,15 @@
 
 项目职责：
 
-- **双模式检索管线与差异化评估矩阵（Dual-Mode RAG & Evaluation Matrix）**：设计查询重写→混合检索（稠密+稀疏双路召回→融合排序）→上下文构建的单线检索管线；在此基础上扩展为Agentic RAG迭代推理模式，Agent可自主多轮检索进行深度研究。为两种模式分别建立差异化评估矩阵，评估一键切换。单线检索模式作为基线，**回答忠实度达95%、上下文精确率达86%、上下文召回率达75%、事实正确率达84%**，检索管线精准召回相关片段并基于证据生成可信回答。
+- **双模式检索管线与差异化评估矩阵（Dual-Mode RAG & Evaluation Matrix）**：设计查询重写→混合检索（稠密+稀疏双路召回→融合排序）→上下文构建的单线检索管线，并扩展为Agentic多轮迭代推理模式。两种模式共用同一套离线评估框架，一键切换。在单线检索基线上实现**回答忠实度95%、上下文精确率86%、上下文召回率75%、事实正确率84%**。
 
-- **LLM自驱迭代研究循环与自律控制体系（Agentic RAG Iterative Research Loop）**：将一次性检索-生成升级为自驱迭代研究循环——自主拆解子问题→并发检索证据→记录发现→识别知识缺口→补充检索，直至覆盖全部信息或配额耗尽。针对循环中的失控问题，设计三层自律防线：语义去重阻断重复检索、检索配额递减触发强制终止、Marker系统隔离Agent与真实chunk_id防止幻觉引用。离线评估中Agentic模式**回答忠实度达91%、上下文召回率达73%、事实正确率达79%**，忠实度仅比单线基线低4个百分点，但通过多轮主动检索将复杂推理问题的信息覆盖完整性显著提升，实现了从"一次性检索"到"迭代研究"的能力跃迁。
+- **LLM自驱迭代研究循环与自律控制体系（Agentic RAG Iterative Research Loop）**：Agent自主拆解子问题→并发检索证据→记录发现→识别知识缺口→补充检索，直至配额耗尽或证据充足。三层自律防线：语义去重阻断重复检索、检索配额递减触发强制终止、Marker系统隔离Agent与真实chunk_id防止幻觉引用。最终实现**回答忠实度91%、上下文召回率73%、事实正确率79%**，忠实度仅比单线基线低4个百分点，但多轮检索使复杂推理问题的信息覆盖完整性显著提升。
 
-- **双层记忆体系与Prompt缓存优化（Dual-Layer Memory & Prompt Caching）**：设计双层记忆架构——单次查询内草稿记忆跨轮次保持研究目标与中间发现，跨查询知识记忆将推理结果向量化沉淀为长期记忆，后续相似问题命中后直接注入系统提示词复用，知识库更新时按chunk级联失效确保记忆不过期。为进一步降低LLM调用成本，将system prompt中动态内容（草稿记忆、退出提示）移至tool返回结果，使system prompt退化为纯静态文件，配合DeepSeek KV Cache前缀复用机制，**单次查询token缓存命中率达60%以上、首轮调用达98%**。
+- **双层记忆体系与Prompt缓存优化（Dual-Layer Memory & Prompt Caching）**：单次查询内草稿记忆跨轮次保持中间发现与推理状态；跨查询知识记忆将推理结果向量化沉淀为长期记忆，后续相似问题命中后自动注入复用，知识库更新时按chunk级联失效。将草稿记忆、退出提示等动态内容从system prompt移至tool返回结果，使system prompt退化为纯静态文件，配合DeepSeek KV Cache前缀复用，**平均缓存命中率从优化前的30%提升至60%以上，单次调用最高可达98%，平均token成本较基线节省约42%**。
 
-- **全链路可观测性闭环（Observability Pipeline）**：设计从在线RAG调用到离线评估的完整数据链路——每次问答自动采集Trace并落入Dataset，经Experiment执行评估后在Phoenix UI统一查看，形成调用→追踪→评估的自动化闭环。
+- **全链路可观测性闭环（Observability Pipeline）**：每次问答自动采集Trace→落入Phoenix Dataset→Experiment离线评估→Phoenix UI统一查看，形成调用→追踪→评估的自动化闭环。
 
-- **生产级API网关与容器化部署（Gateway & Containerization）**：设计三层网关架构——边缘层TLS终止与静态资源托管，网关层JWT鉴权（access/refresh双令牌+Redis黑名单注销）、令牌桶限流（按用户/IP隔离桶）、路由转发与SSE流式透传，数据层PostgreSQL+Redis支撑；设计指标采集与告警体系（QPS/延迟/JVM内存）、日志聚合与结构化查询；Docker Compose编排9个服务，通过profile控制监控栈启停，一条命令完成全栈部署。
+- **生产级API网关与容器化部署（Gateway & Containerization）**：三层网关架构——Nginx TLS终止+前端托管，Spring Cloud Gateway JWT鉴权（access/refresh双令牌+Redis黑名单注销）+令牌桶限流（按用户/IP隔离）+SSE透传，PostgreSQL+Redis数据支撑。Prometheus+Grafana+Loki+Alloy监控日志栈。Docker Compose编排9个服务，profile控制监控栈启停，一条命令全栈部署。
 
 
 ---

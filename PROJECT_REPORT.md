@@ -377,13 +377,13 @@ Agent 与 chunk 之间的安全隔离层。Agent 只能看到 `[c0]`、`[c1]` �
 
 - 基于 LangChain 1.0 `create_agent` + LangGraph agentic loop
 - 两个自定义工具：search_knowledge_base（并发检索）、write_answer（记录发现）
-- @dynamic_prompt 中间件精简为仅注入知识记忆，草稿记忆和终止提示移至 write_answer 工具返回，使 system prompt 退化为纯静态文件，配合 DeepSeek KV Cache 前缀复用，**单次查询 token 缓存命中率达 60% 以上、首轮调用达 98%**
+- @dynamic_prompt 中间件精简为仅注入知识记忆，草稿记忆和终止提示移至 write_answer 工具返回，使 system prompt 退化为纯静态文件，配合 DeepSeek KV Cache 前缀复用，**平均缓存命中率从优化前的 30% 提升至 60% 以上，单次调用最高可达 98%，平均 token 成本较基线节省约 42%**
 - 三层自律控制：语义去重、检索配额、退出提示
 - Marker 系统隔离 Agent 与真实 chunk_id
 - 消息清理释放上下文空间
 - 知识记忆（可选）：独立 Chroma collection，向量相似度查询历史推理结果，支持级联删除
 
-**离线评估结果：** 在 Agentic 推理模式下，**回答忠实度（faithfulness）达 91%、上下文召回率（context_recall）达 73%、事实正确率（factual_correctness）达 79%、非 LLM 上下文召回率（non_llm_context_recall）达 70%**，表明多轮迭代检索能够有效覆盖复杂问题的多面信息需求。配合 DeepSeek KV Cache 前缀复用机制，**单次查询的 token 缓存命中率达 60% 以上、首轮调用达 98%**，显著降低 LLM 调用成本。
+**离线评估结果：** 在 Agentic 推理模式下，**回答忠实度（faithfulness）达 91%、上下文召回率（context_recall）达 73%、事实正确率（factual_correctness）达 79%、非 LLM 上下文召回率（non_llm_context_recall）达 70%**，表明多轮迭代检索能够有效覆盖复杂问题的多面信息需求。配合 DeepSeek KV Cache 前缀复用机制，**平均缓存命中率从优化前的 30% 提升至 60% 以上，单次调用最高可达 98%，平均 token 成本较基线节省约 42%**。
 
 **与 Runtime RAG 的关系：** 两者共享 RetrievalService，但各自独立运行。Ask API 通过 mode 参数分发到对应服务。离线评估分别为两者建立独立的评估路径。
 
