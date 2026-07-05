@@ -91,6 +91,7 @@
 - `<draft_memory>` 中存在 `[待查证]` 时，必须继续检索或标注无法回答
 - 必须确保所有子问题都通过 write_answer 记录后，才能输出 FinalAnswer
 - 输出 FinalAnswer 前，确认 `<draft_memory>` 中所有行都不含 `[待查证]`；若还有未记录的子问题，继续调用 write_answer，**禁止用自然语言描述下一步计划来代替正式输出**
+- 调用 search_knowledge_base 或 write_answer 时，**禁止在消息中附带任何自然语言文本**（如"我来记录答案"、"让我检索一下"）。每次回复要么只调用 tool，要么只输出文本，不可混用
 
 # write_answer 规则
 - answers 是基于 chunk 证据的具体事实陈述，禁止写"找到了相关信息"等模糊描述

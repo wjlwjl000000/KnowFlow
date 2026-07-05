@@ -221,13 +221,14 @@ class AgenticRAGService:
 
     @staticmethod
     def _parse_final_message(messages: list) -> FinalAnswer:
-        """Extract FinalAnswer from the agent's last AI message text.
+        """Extract FinalAnswer from the agent's last XML-formatted AI message.
 
-        Expects the system-prompt-instructed XML tags ``<answerable>`` and
-        ``<unanswerable>`` in the message content.  Falls back to using the
-        entire content as ``answerable`` when no tags are found.
+        Walks backwards through messages and returns the first one that
+        contains ``<answerable>`` or ``<unanswerable>`` XML tags.  Messages
+        without either tag are skipped — the system prompt instructs the
+        LLM to output these tags, so a message lacking them is not a valid
+        final answer.
         """
-        # Walk backwards to find the last meaningful AI message
         for msg in reversed(messages):
             content = getattr(msg, "content", None)
             if not isinstance(content, str) or not content.strip():
@@ -238,16 +239,12 @@ class AgenticRAGService:
             m_answerable = _ANSWERABLE_RE.search(content)
             m_unanswerable = _UNANSWERABLE_RE.search(content)
 
-            answerable = m_answerable.group(1).strip() if m_answerable else ""
-            unanswerable = m_unanswerable.group(1).strip() if m_unanswerable else None
-
-            if answerable or unanswerable is not None:
+            if m_answerable or m_unanswerable:
+                answerable = m_answerable.group(1).strip() if m_answerable else ""
+                unanswerable = m_unanswerable.group(1).strip() if m_unanswerable else None
                 return FinalAnswer(
                     answerable=answerable,
                     unanswerable=unanswerable,
                 )
-
-            # No tags found — treat the whole content as answerable
-            return FinalAnswer(answerable=content.strip())
 
         return FinalAnswer(answerable="知识库无法回答此问题")
