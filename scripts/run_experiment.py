@@ -299,9 +299,21 @@ def main(mode: str = "runtime_rag") -> None:
     - ``"runtime_rag"``: RuntimeRAGService + rag_task + runtime_rag evaluator set
     - ``"agentic_rag"``: AgenticRAGService + agentic_rag_task + agentic_rag evaluator set
     """
-    # Suppress "Event loop is closed" noise during httpx client cleanup at shutdown
+    # Suppress "Event loop is closed" noise during httpx client cleanup at shutdown.
+    # asyncio prints this via both the loop exception handler and the logger.
+    import logging
+
+    class _SuppressEventLoopClosed(logging.Filter):
+        def filter(self, record):
+            return "Event loop is closed" not in record.getMessage()
+
+    logging.getLogger("asyncio").addFilter(_SuppressEventLoopClosed())
+
     def _quiet_event_loop(loop, context):
+        msg = context.get("message", "")
         exc = context.get("exception")
+        if "Event loop is closed" in msg:
+            return
         if isinstance(exc, RuntimeError) and "Event loop is closed" in str(exc):
             return
         loop.default_exception_handler(context)
