@@ -17,7 +17,7 @@
 
 - **LLM自驱迭代研究循环与自律控制体系（Agentic RAG Iterative Research Loop）**：Agent自主拆解子问题→并发检索证据→记录发现→识别知识缺口→补充检索，直至配额耗尽或证据充足。三层自律防线：语义去重阻断重复检索、检索配额递减触发强制终止、Marker系统隔离Agent与真实chunk_id防止幻觉引用。最终实现**回答忠实度91%、上下文召回率73%、事实正确率79%**，忠实度仅比单线基线低4个百分点，但多轮检索使复杂推理问题的信息覆盖完整性显著提升。
 
-- **双层记忆体系与Prompt缓存优化（Dual-Layer Memory & Prompt Caching）**：单次查询内草稿记忆跨轮次保持中间发现与推理状态；跨查询知识记忆将推理结果向量化沉淀为长期记忆，后续相似问题命中后自动注入复用，知识库更新时按chunk级联失效。将草稿记忆、退出提示等动态内容从system prompt移至tool返回结果，使system prompt退化为纯静态文件，配合DeepSeek KV Cache前缀复用，**平均缓存命中率从优化前的30%提升至60%以上，单次调用最高可达98%，平均token成本较基线节省约42%**。
+- **双层记忆体系与Prompt缓存优化（Dual-Layer Memory & Prompt Caching）**：单次查询内草稿记忆跨轮次保持中间发现与推理状态；跨查询知识记忆将推理结果向量化沉淀为长期记忆，后续相似问题命中后自动注入复用，知识库更新时按chunk级联失效。将草稿记忆、退出提示等动态内容从system prompt移至tool返回结果，使system prompt退化为纯静态文件，配合DeepSeek KV Cache前缀复用，**平均缓存命中率从优化前的30%提升至60%以上，单次调用最高可达97%，平均token成本较基线节省约42%**。
 
 - **全链路可观测性闭环（Observability Pipeline）**：每次问答自动采集Trace→落入Phoenix Dataset→Experiment离线评估→Phoenix UI统一查看，形成调用→追踪→评估的自动化闭环。
 
