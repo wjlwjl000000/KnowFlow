@@ -315,13 +315,7 @@ def main(mode: str = "runtime_rag") -> None:
     # Load config early — needed for dataset path
     cfg = load_runtime_config("configs/config.yaml")
 
-    print("Loading dataset...")
-    kb_root = Path(cfg.knowledge_base.root)
-    csv_path = kb_root / cfg.knowledge_base.dataset
-    examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
-    print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
-
-    # Build service for the selected mode
+    # Build service for the selected mode — done early to avoid repeating config load
     if mode == "agentic_rag":
         print("Building AgenticRAG service...")
         service, cfg = _build_agentic_rag_service()
@@ -336,19 +330,26 @@ def main(mode: str = "runtime_rag") -> None:
     endpoint = cfg.phoenix.endpoint
     project_name = cfg.phoenix.project_name
 
+    # Dataset: first look up in Phoenix by name, only load CSV if not found
+    kb_root = Path(cfg.knowledge_base.root)
+    csv_path = kb_root / cfg.knowledge_base.dataset
+    ds_name = Path(cfg.knowledge_base.dataset).stem
+
     print(f"Connecting to Phoenix at {endpoint}...")
     client = Client(base_url=endpoint)
 
-    # Look up or create dataset — name follows CSV file stem
-    ds_name = csv_path.stem
     print(f"Looking up dataset '{ds_name}' in Phoenix...")
     existing = client.datasets.list()
     ds_dict = next((d for d in existing if d["name"] == ds_name), None)
+
     if ds_dict is not None:
         dataset = client.datasets.get_dataset(dataset=ds_dict["id"])
         print(f"  Found existing dataset: {dataset.id} ({dataset.example_count} examples)")
     else:
-        print(f"Creating dataset '{ds_name}' from CSV...")
+        print(f"Dataset '{ds_name}' not found in Phoenix, loading CSV...")
+        examples = _prepare_dataset_examples(csv_path, limit=EXPERIMENT_DATASET_LIMIT)
+        print(f"  {len(examples)} rows loaded (limited to {EXPERIMENT_DATASET_LIMIT})")
+        print(f"Creating dataset '{ds_name}'...")
         dataset = client.datasets.create_dataset(
             name=ds_name,
             examples=examples,
