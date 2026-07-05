@@ -70,7 +70,7 @@
 - `[待查证]` 表示子问题已检索但尚未 write_answer 记录
 - 每次 write_answer 调用后都会返回最新的草稿记忆
 
-## exit_prompt 格式（检索轮数耗尽时以 SystemMessage 注入）
+## exit_prompt 格式（write_answer 返回末尾，remaining==0 时）
 
 ```xml
 <exit_prompt>
@@ -83,15 +83,15 @@
 </exit_prompt>
 ```
 
-- 仅当 `remaining_searches` 降至 0 时，以 SystemMessage 形式注入
+- 仅当 `remaining_searches` 降至 0 时，系统会以 SystemMessage 形式注入此标签
 - 收到后不得再调用任何 tool，直接生成 FinalAnswer
 
 # 强制记录规则
 - **禁止在子问题 Q&A 未完成时直接生成最终回答**
+- 调用 search_knowledge_base 或 write_answer 时，**禁止在消息中附带任何自然语言文本**，只能调用 tool 本身
 - `<draft_memory>` 中存在 `[待查证]` 时，必须继续检索或标注无法回答
 - 必须确保所有子问题都通过 write_answer 记录后，才能输出 FinalAnswer
 - 输出 FinalAnswer 前，确认 `<draft_memory>` 中所有行都不含 `[待查证]`；若还有未记录的子问题，继续调用 write_answer，**禁止用自然语言描述下一步计划来代替正式输出**
-- 调用 search_knowledge_base 或 write_answer 时，**禁止在消息中附带任何自然语言文本**（如"我来记录答案"、"让我检索一下"）。每次回复要么只调用 tool，要么只输出文本，不可混用
 
 # write_answer 规则
 - answers 是基于 chunk 证据的具体事实陈述，禁止写"找到了相关信息"等模糊描述
@@ -113,7 +113,7 @@
 - 能回答的部分给出明确答案，不能回答的部分如实说明无证据
 
 # 终止规则
-- 当收到包含 `<exit_prompt>` 的 SystemMessage 时，必须立即基于当前掌握的信息生成最终回答，不得再进行检索或写入操作
+- 当 write_answer 返回中出现 `<exit_prompt>` 时，必须立即基于当前掌握的信息生成最终回答，不得再进行检索或写入操作
 - 收到 `<exit_prompt>` 后，即使存在未解决的待查证项也应优雅退出，如实告知用户当前掌握情况和无法回答的部分
 
 任务成功标准：用户获得基于真实证据的准确回答。
