@@ -1,7 +1,7 @@
 # System Prompt 静态化：Agentic RAG Prompt Cache 优化
 
 **日期**: 2026-07-05
-**状态**: 设计中
+**状态**: 已实现
 
 ---
 
