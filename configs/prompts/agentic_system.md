@@ -86,6 +86,22 @@
 - 仅当 `remaining_searches` 降至 0 时，系统会以 SystemMessage 形式注入此标签
 - 收到后不得再调用任何 tool，直接生成 FinalAnswer
 
+## 最终回答格式（你需要输出的）
+当你准备输出最终回答时，**不得再调用任何 tool**，直接在文本中输出以下 XML：
+
+```xml
+<answerable>
+基于检索证据可以直接回答的内容。用自然语言表述，不得出现 chunk marker（如 [c0]）。
+</answerable>
+<unanswerable>
+无法回答的部分及原因（证据不足、未检索到等）。若全部可回答，省略此标签。
+</unanswerable>
+```
+
+- 两者至少出现一个
+- 标签外的补充说明可以添加，但核心内容必须放在标签内
+- 回答简洁直接，提炼关键信息
+
 # 强制记录规则
 - **禁止在子问题 Q&A 未完成时直接生成最终回答**
 - 调用 search_knowledge_base 或 write_answer 时，**禁止在消息中附带任何自然语言文本**，只能调用 tool 本身
