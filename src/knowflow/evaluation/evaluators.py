@@ -11,14 +11,6 @@ from typing import Any
 MetricFactory = Callable[[], Any]
 
 
-def _label_from_score(score: float) -> str:
-    if score >= 0.8:
-        return "good"
-    elif score >= 0.5:
-        return "partial"
-    return "poor"
-
-
 def _context_contents(output: dict[str, Any]) -> list[str]:
     # AgenticRAG path: sources already contains raw content strings
     if output.get("sources") is not None:
@@ -59,13 +51,14 @@ def _close_metric_clients(metric: Any) -> None:
 
 def _score(metric_factory: MetricFactory, **inputs: Any) -> tuple[float, str]:
     metric = metric_factory()
+    # Metrics with a sync .score() method (LLM-based) return a MetricResult
+    # with .value (float) and .reason (str).
     if hasattr(metric, "score"):
         result = metric.score(**inputs)
         reason = getattr(result, "reason", "") or ""
-        # Ragas 0.4.x does not populate reason; generate a label from score
-        if not reason:
-            return float(result.value), _label_from_score(float(result.value))
         return float(result.value), str(reason)
+    # SingleTurnMetric subclasses (e.g. NonLLMContextRecall) only expose
+    # _ascore(row, callbacks) which returns float directly — no reason.
     return float(asyncio.run(metric._ascore(row=inputs, callbacks=None))), ""
 
 
@@ -76,14 +69,15 @@ def faithfulness_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> tuple[float, str]:
+) -> dict:
     """Score whether the answer is supported by its retrieved contexts."""
-    return _score(
+    score, reason = _score(
         metric_factory,
         user_input=input["user_input"],
         response=output["answer"],
         retrieved_contexts=_context_contents(output),
     )
+    return {"score": score, "explanation": reason}
 
 
 def factual_correctness_evaluator(
@@ -93,7 +87,7 @@ def factual_correctness_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> tuple[float, str]:
+) -> dict:
     """Score factual recall of answer against reference answer."""
     metric = metric_factory()
     try:
@@ -102,9 +96,7 @@ def factual_correctness_evaluator(
             reference=expected["reference"],
         )
         reason = getattr(result, "reason", "") or ""
-        if not reason:
-            reason = _label_from_score(float(result.value))
-        return float(result.value), str(reason)
+        return {"score": float(result.value), "explanation": str(reason)}
     finally:
         _close_metric_clients(metric)
 
@@ -116,14 +108,15 @@ def context_precision_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> tuple[float, str]:
+) -> dict:
     """Score precision of retrieved contexts against the reference answer."""
-    return _score(
+    score, reason = _score(
         metric_factory,
         user_input=input["user_input"],
         reference=expected["reference"],
         retrieved_contexts=_context_contents(output),
     )
+    return {"score": score, "explanation": reason}
 
 
 def context_recall_evaluator(
@@ -133,7 +126,7 @@ def context_recall_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> tuple[float, str]:
+) -> dict:
     """Score recall of retrieved contexts against the reference **answer**.
 
     Uses LLM-based ContextRecall: breaks the reference answer into claims
@@ -141,12 +134,13 @@ def context_recall_evaluator(
     contexts.  Evaluates "can the retrieved chunks support the expected
     answer?" — NOT "were the expected chunks retrieved?".
     """
-    return _score(
+    score, reason = _score(
         metric_factory,
         user_input=input["user_input"],
         reference=expected["reference"],
         retrieved_contexts=_context_contents(output),
     )
+    return {"score": score, "explanation": reason}
 
 
 def non_llm_context_recall_evaluator(

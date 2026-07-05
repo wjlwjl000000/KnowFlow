@@ -68,8 +68,7 @@ def test_faithfulness_evaluator_returns_score_and_reason() -> None:
         INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
     )
 
-    assert result == (0.75, "partial")  # FakeMetric has no reason → label from score
-    assert isinstance(result, tuple)
+    assert result == {"score": 0.75, "explanation": ""}
     assert metric.calls == [{
         "user_input": "差旅额度是多少？",
         "response": "每天 500 元。",
@@ -84,8 +83,7 @@ def test_factual_correctness_evaluator_returns_score_and_reason() -> None:
         INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
     )
 
-    assert result == (0.75, "partial")  # FakeMetric has no reason → label from score
-    assert isinstance(result, tuple)
+    assert result == {"score": 0.75, "explanation": ""}
     assert metric.calls == [{
         "response": "每天 500 元。",
         "reference": "每天 500 元。",
@@ -129,8 +127,7 @@ def test_context_precision_evaluator_uses_reference_answer() -> None:
         INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
     )
 
-    assert result == (0.75, "partial")  # FakeMetric has no reason → label from score
-    assert isinstance(result, tuple)
+    assert result == {"score": 0.75, "explanation": ""}
     assert metric.calls == [{
         "user_input": "差旅额度是多少？",
         "reference": "每天 500 元。",
@@ -145,8 +142,7 @@ def test_context_recall_evaluator_uses_reference_answer() -> None:
         INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
     )
 
-    assert result == (0.75, "partial")  # FakeMetric has no reason → label from score
-    assert isinstance(result, tuple)
+    assert result == {"score": 0.75, "explanation": ""}
     assert metric.calls == [{
         "user_input": "差旅额度是多少？",
         "reference": "每天 500 元。",
