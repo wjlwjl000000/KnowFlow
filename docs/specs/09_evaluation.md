@@ -1,7 +1,7 @@
 ﻿# 09 Evaluation
 
 Status: Accepted
-Last Updated: 2026-05-24
+Last Updated: 2026-07-03
 Owner: KnowFlow
 
 ## 职责
@@ -64,30 +64,33 @@ v1 主要支持初始导入和维护导入。
 
 ## Evaluators
 
-v1 只使用 Ragas：
+v1 使用 Ragas，指标按评估模式配置：
 
+**RuntimeRAG（4 指标）：**
 ```text
 faithfulness
-answer_relevancy
 context_precision
-context_recall
+non_llm_context_recall
+factual_correctness(recall)    # 替代 answer_relevancy
 ```
 
-每个 Phoenix evaluator 只计算一个 Ragas metric，并返回 float。
+**AgenticRAG（3 指标）：**
+```text
+faithfulness
+context_recall
+factual_correctness(recall)
+```
 
-v1 不做 custom evaluators，不做 `citation_hit`、`expected_doc_match`、`expected_chunk_match`、`response_type_correct`。
+> AgenticRAG 不含 `context_precision`：source_pool 的 chunk 均为 LLM 主动引用，precision 天然趋近 1.0，无区分度。
+> `factual_correctness(recall)` 替代 `answer_relevancy`：直接比较 answer 与 reference 的事实覆盖度，解决"答案相关但不正确"的评估盲区。
+
+指标组合通过 `configs/config.yaml` 的 `evaluation.evaluator_sets` 配置，按 `--mode` 参数（`runtime_rag` / `agentic_rag`）调度。
 
 ## Task
 
-Phoenix `run_experiment` 的 task 调用 Runtime RAG。
+Phoenix `run_experiment` 的 task 按 mode 分发：
 
-task output 至少包含：
+- `runtime_rag`：调用 `RuntimeRAGService.ask()`，输出含 `answer`、`response_type`、`citations`、`selected_context`
+- `agentic_rag`：调用 `AgenticRAGService.ask()`，输出含 `answer`（answerable + unanswerable 拼接）、`sources`（原文 content 列表）
 
-```text
-answer
-response_type
-citations
-selected_context
-```
-
-Ragas evaluator 默认从 `selected_context` 提取 content 列表作为 contexts，各 metric 按需读取 `user_input`、`reference`、`reference_contexts`、`answer`。
+Ragas evaluator 通过 `_context_contents()` 适配双模式 contexts 提取：RuntimeRAG 从 `selected_context` 取 content，AgenticRAG 直接消费 `sources`。

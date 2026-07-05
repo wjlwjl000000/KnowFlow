@@ -4,13 +4,14 @@ from pathlib import Path
 PROMPTS_DIR = Path(__file__).parent.parent.parent.parent / "configs" / "prompts"
 
 _EXIT_PROMPT = """
-
----
+<exit_prompt>
 
 ## ⚠️ 检索轮数已达上限
 
 你已用完配置允许的最大检索轮数。请**立即**基于当前草稿记忆中的掌握信息，
-生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。"""
+生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。
+
+</exit_prompt>"""
 
 
 def load_static_prompt() -> str:
@@ -29,15 +30,17 @@ def get_exit_prompt() -> str:
 def format_draft_memory(
     sub_queries: list[str], mastered_info: list[str]
 ) -> str:
-    """Format the draft memory as a markdown table for injection into the system prompt."""
+    """Format draft memory as <draft_memory> wrapping a markdown table."""
     if not sub_queries:
         return ""
 
-    lines = ["## 草稿记忆", ""]
+    lines = ["<draft_memory>", ""]
     lines.append("| # | 子问题 | 掌握情况 |")
     lines.append("|---|--------|---------|")
     for i, (sq, mi) in enumerate(zip(sub_queries, mastered_info)):
         lines.append(f"| {i} | {sq} | {mi} |")
+    lines.append("")
+    lines.append("</draft_memory>")
     return "\n".join(lines)
 
 

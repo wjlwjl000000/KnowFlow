@@ -1,7 +1,7 @@
 # KnowFlow Java Gateway 生产级部署方案
 
-Status: Draft
-Last Updated: 2026-06-20
+Status: Accepted
+Last Updated: 2026-07-03
 Owner: KnowFlow
 
 ---

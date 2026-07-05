@@ -1,7 +1,7 @@
 ﻿# KnowFlow v1 Architecture
 
 Status: Accepted
-Last Updated: 2026-05-25
+Last Updated: 2026-07-03
 Owner: KnowFlow
 
 ## 目的
@@ -79,9 +79,12 @@ v1 按 9 个业务模块和 2 个横切规范组织：
 
 ```text
 Frontend -> Ask API -> Runtime RAG -> Retrieval -> Index Storage
-                         |
-                         v
-                    Phoenix Integration
+                |           |
+                |           v
+                |      Agentic RAG -----> Retrieval
+                |           |
+                v           v
+           Phoenix Integration
 
 Evaluation -> Runtime RAG
 Evaluation -> Phoenix Integration
@@ -93,6 +96,7 @@ Runtime RAG -> Config
 Indexing -> Config
 Evaluation -> Config
 Ask API -> Config
+Agentic RAG -> Config
 ```
 
 禁止的反向依赖：
@@ -145,7 +149,12 @@ Ask API 是 HTTP 适配层，提供：
 - `POST /api/ask`
 - `GET /api/ask/{request_id}/events`
 
-它负责 request 状态、SSE、SQLite 最小状态，不直接实现 RAG 细节。
+它负责 request 状态、SSE、SQLite 最小状态，支持双模式分发：
+
+- `runtime_rag`：委托给 RuntimeRAGService
+- `agentic_rag`：委托给 AgenticRAGService
+
+Ask API 不直接实现 RAG 细节。
 
 ### Phoenix Integration
 
