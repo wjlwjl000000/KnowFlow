@@ -11,6 +11,14 @@ from typing import Any
 MetricFactory = Callable[[], Any]
 
 
+def _label_from_score(score: float) -> str:
+    if score >= 0.8:
+        return "good"
+    elif score >= 0.5:
+        return "partial"
+    return "poor"
+
+
 def _context_contents(output: dict[str, Any]) -> list[str]:
     # AgenticRAG path: sources already contains raw content strings
     if output.get("sources") is not None:
@@ -54,9 +62,9 @@ def _score(metric_factory: MetricFactory, **inputs: Any) -> tuple[float, str]:
     if hasattr(metric, "score"):
         result = metric.score(**inputs)
         reason = getattr(result, "reason", "") or ""
-        # DEBUG: inspect full result structure
-        d = result.to_dict() if hasattr(result, "to_dict") else {}
-        print(f"[eval] metric={type(metric).__name__} value={result.value} reason={result.reason!r} dict_keys={list(d.keys())} reason_val={d.get('reason', 'MISSING')!r}")
+        # Ragas 0.4.x does not populate reason; generate a label from score
+        if not reason:
+            return float(result.value), _label_from_score(float(result.value))
         return float(result.value), str(reason)
     return float(asyncio.run(metric._ascore(row=inputs, callbacks=None))), ""
 
@@ -94,6 +102,8 @@ def factual_correctness_evaluator(
             reference=expected["reference"],
         )
         reason = getattr(result, "reason", "") or ""
+        if not reason:
+            reason = _label_from_score(float(result.value))
         return float(result.value), str(reason)
     finally:
         _close_metric_clients(metric)
