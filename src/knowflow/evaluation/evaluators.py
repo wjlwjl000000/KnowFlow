@@ -50,15 +50,15 @@ def _close_metric_clients(metric: Any) -> None:
 
 
 def _score(metric_factory: MetricFactory, **inputs: Any) -> tuple[float, str]:
+    # Guard: Ragas metrics crash on empty context lists
+    for key in ("retrieved_contexts", "reference_contexts"):
+        if inputs.get(key) == []:
+            return (0.0, "empty contexts")
     metric = metric_factory()
-    # Metrics with a sync .score() method (LLM-based) return a MetricResult
-    # with .value (float) and .reason (str).
     if hasattr(metric, "score"):
         result = metric.score(**inputs)
         reason = getattr(result, "reason", "") or ""
         return float(result.value), str(reason)
-    # SingleTurnMetric subclasses (e.g. NonLLMContextRecall) only expose
-    # _ascore(row, callbacks) which returns float directly — no reason.
     return float(asyncio.run(metric._ascore(row=inputs, callbacks=None))), ""
 
 
