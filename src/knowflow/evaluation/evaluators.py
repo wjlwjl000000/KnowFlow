@@ -69,15 +69,14 @@ def faithfulness_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> dict:
+) -> tuple[float, str]:
     """Score whether the answer is supported by its retrieved contexts."""
-    score, reason = _score(
+    return _score(
         metric_factory,
         user_input=input["user_input"],
         response=output["answer"],
         retrieved_contexts=_context_contents(output),
     )
-    return {"score": score, "explanation": reason}
 
 
 def factual_correctness_evaluator(
@@ -87,7 +86,7 @@ def factual_correctness_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> dict:
+) -> tuple[float, str]:
     """Score factual recall of answer against reference answer."""
     metric = metric_factory()
     try:
@@ -96,7 +95,7 @@ def factual_correctness_evaluator(
             reference=expected["reference"],
         )
         reason = getattr(result, "reason", "") or ""
-        return {"score": float(result.value), "explanation": str(reason)}
+        return float(result.value), str(reason)
     finally:
         _close_metric_clients(metric)
 
@@ -108,15 +107,14 @@ def context_precision_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> dict:
+) -> tuple[float, str]:
     """Score precision of retrieved contexts against the reference answer."""
-    score, reason = _score(
+    return _score(
         metric_factory,
         user_input=input["user_input"],
         reference=expected["reference"],
         retrieved_contexts=_context_contents(output),
     )
-    return {"score": score, "explanation": reason}
 
 
 def context_recall_evaluator(
@@ -126,7 +124,7 @@ def context_recall_evaluator(
     *,
     metric_factory: MetricFactory,
     **kwargs: Any,
-) -> dict:
+) -> tuple[float, str]:
     """Score recall of retrieved contexts against the reference **answer**.
 
     Uses LLM-based ContextRecall: breaks the reference answer into claims
@@ -134,13 +132,12 @@ def context_recall_evaluator(
     contexts.  Evaluates "can the retrieved chunks support the expected
     answer?" — NOT "were the expected chunks retrieved?".
     """
-    score, reason = _score(
+    return _score(
         metric_factory,
         user_input=input["user_input"],
         reference=expected["reference"],
         retrieved_contexts=_context_contents(output),
     )
-    return {"score": score, "explanation": reason}
 
 
 def non_llm_context_recall_evaluator(
