@@ -47,9 +47,9 @@ Round 3: [agentic_system.md] [草稿表 r3] [knowledge_memories + exit_prompt]  
 
 | 动态元素 | 变更 | 说明 |
 |----------|------|------|
-| 草稿记忆表 | ✅ 改 | 从 system prompt 移到 `write_answer` ToolMessage 尾部 |
+| 草稿记忆表 | ✅ 改 | 从 system prompt 移到 `write_answer` ToolMessage 尾部，格式从 markdown table 改为 `<draft_memory>` XML |
 | knowledge_memories | ❌ 不动 | 单次调用内不变，保留 system prompt 末尾拼接 |
-| exit_prompt | ✅ 改 | 从 system prompt 移到 `search_knowledge_base` ToolMessage 尾部，`remaining == 0` 时追加 |
+| exit_prompt | ✅ 改 | 从 system prompt 移到 `write_answer` ToolMessage 尾部，`remaining == 0` 时追加 |
 
 ### 3.2 变更后 Cache 效果
 
@@ -121,37 +121,78 @@ print(f"cache: {total_cached}/{total_input} input tokens ({cache_hit_rate:.0f}%)
 
 去掉了旧的 `hits`（调用次数命中）字段。
 
-### 4.3 `tools.py` — 两个 tool 追加动态内容
+### 4.3 `tools.py` — `write_answer` 追加动态内容 + `prompts.py` 格式变更
 
-**a) `write_answer` 尾部追加草稿记忆表**：
+**a) `prompts.py` — `format_draft_memory()` 改为 XML 格式**：
 
 ```python
-draft_table = format_draft_memory(
-    state.get("sub_queries", []),
-    master_info,  # 已更新的 mastered_info
+def format_draft_memory(
+    sub_queries: list[str], mastered_info: list[str]
+) -> str:
+    """Format draft memory as <draft_memory> XML for write_answer ToolMessage."""
+    if not sub_queries:
+        return ""
+
+    parts = ["<draft_memory>"]
+    for i, (sq, mi) in enumerate(zip(sub_queries, mastered_info)):
+        parts.append(f'  <item index="{i}">')
+        parts.append(f"    <question>{sq}</question>")
+        parts.append(f"    <answer>{mi}</answer>")
+        parts.append("  </item>")
+    parts.append("</draft_memory>")
+    return "\n".join(parts)
+```
+
+**b) `write_answer` 尾部追加草稿记忆 + exit_prompt**：
+
+```python
+state_dict = runtime.state
+master_info = list(state_dict.get("mastered_info", []))
+# ... 处理 indexes/answers/markers，更新 master_info ...
+
+draft_xml = format_draft_memory(
+    state_dict.get("sub_queries", []),
+    master_info,
 )
 content = f"已记录 {len(indexes)} 个子问题的掌握情况。"
-if draft_table:
-    content += f"\n\n{draft_table}"
+if draft_xml:
+    content += f"\n\n{draft_xml}"
+
+# remaining_searches 已达上限时，追加退出提示
+if state_dict.get("remaining_searches", 0) <= 0:
+    content += get_exit_prompt()
 ```
 
 在 ToolMessage 构建时使用此 content。
 
-**b) `search_knowledge_base` 尾部追加 exit_prompt**：
-
-```python
-content = xml  # search_results XML
-if new_remaining == 0:
-    content += get_exit_prompt()
-```
-
-边界情况：如果 `remaining` 一开始就是 0（LLM 在耗尽后仍尝试搜索），直接返回错误提示 + exit_prompt，不执行检索。
-
 ### 4.4 `agentic_system.md` — 文档同步
 
-- 草稿记忆描述从「system prompt 中的 ## 草稿记忆区域」改为「write_answer 返回结果末尾的草稿记忆表」
-- 终止规则从「当 system prompt 中出现"检索轮数已达上限"提示时」改为「当 search_knowledge_base 返回中出现"检索轮数已达上限"提示时」
-- `<knowledge_memories>` 部分保持不变
+**XML 标签参考表格新增 `<draft_memory>` 条目：**
+
+```markdown
+| `<draft_memory>` | write_answer 返回中的草稿记忆，包含所有子问题及其掌握状态 |
+```
+
+**格式示例新增：**
+
+````markdown
+## draft_memory 格式（write_answer 返回末尾）
+
+```xml
+<draft_memory>
+  <item index="0">
+    <question>子问题文本</question>
+    <answer>基于 chunk 证据的具体答案 / [待查证] / 无法回答：<原因></answer>
+  </item>
+</draft_memory>
+```
+````
+
+**规则文字调整：**
+
+- Workflow 第 4 步「查看草稿记忆中的缺口」→「查看 write_answer 返回中 `<draft_memory>` 的缺口」
+- 强制记录规则「草稿记忆中存在 `[待查证]` 占位符时」→「`<draft_memory>` 中存在 `[待查证]` 时」
+- 终止规则「当 system prompt 中出现"检索轮数已达上限"提示时」→「当 write_answer 返回中出现"检索轮数已达上限"提示时」
 
 ---
 
@@ -161,15 +202,16 @@ if new_remaining == 0:
 |------|------|---------|
 | `src/knowflow/agentic_rag/middleware.py` | 简化 `build_system_prompt()`，仅保留 knowledge_memories | 低 |
 | `src/knowflow/agentic_rag/service.py` | 调整 `_log_cache_summary` | 低 |
-| `src/knowflow/agentic_rag/tools.py` | `write_answer` 附加草稿表；`search_knowledge_base` 附加 exit_prompt | 中 |
-| `configs/prompts/agentic_system.md` | 文档更新 | 低 |
+| `src/knowflow/agentic_rag/tools.py` | `write_answer` 附加 `<draft_memory>` + exit_prompt | 中 |
+| `src/knowflow/agentic_rag/prompts.py` | `format_draft_memory()` markdown table → XML | 低 |
+| `configs/prompts/agentic_system.md` | 新增 `<draft_memory>` 标签说明 + 规则文字更新 | 低 |
 | `tests/unit/agentic_rag/test_middleware.py` | 同步删除或迁移 | 低 |
 
 ---
 
 ## 6. 验证计划
 
-1. **单元测试**：`tools.py` 新增测试 — 验证 write_answer ToolMessage 包含草稿表、search ToolMessage 在 remaining==0 时包含 exit_prompt
+1. **单元测试**：`tools.py` 新增测试 — 验证 write_answer ToolMessage 包含草稿表、remaining==0 时 ToolMessage 包含 exit_prompt
 2. **中间件测试**：删除 `test_middleware.py` 中测试 `build_system_prompt` 的用例
 3. **集成测试**：运行现有 `tests/integration/` 确保端到端行为不变
 4. **Cache 统计**：检查 `_log_cache_summary` 输出格式正确，token 维度占比准确
@@ -179,7 +221,7 @@ if new_remaining == 0:
 
 ## 7. 不变项
 
-- `prompts.py` 中 `format_draft_memory`、`format_memories_xml`、`get_exit_prompt` 函数保留，调用方从 middleware 变为 tools/service
+- `prompts.py` 中三大函数保留：`format_draft_memory`（格式改为 XML）、`format_memories_xml`（不变）、`get_exit_prompt`（不变）
 - knowledge_memories 的查询、格式化、注入方式完全不变
 - Agent loop 行为不变（LLM 收到的信息内容等价，仅位置变化）
 - Runtime RAG 管线不受影响
