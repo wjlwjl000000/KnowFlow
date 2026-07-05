@@ -65,32 +65,32 @@ knowledge_memories 在单次 agent 调用内不变，跨问题之间 DeepSeek �
 
 ## 4. 详细变更
 
-### 4.1 `middleware.py` — 删除动态拼接逻辑
+### 4.1 `middleware.py` — 简化动态拼接逻辑
 
 **变更**：
-- 删除 `build_system_prompt()` 函数
-- 删除 `inject_draft_memory` 中间件（`@dynamic_prompt` 装饰器）
-- 删除对 `format_draft_memory`、`format_memories_xml`、`get_exit_prompt` 的 import
+- `build_system_prompt()` 只保留 knowledge_memories 拼接，移除草稿记忆表和 exit_prompt 逻辑
+- `inject_draft_memory` 中间件保留，继续通过 `@dynamic_prompt` 注入 knowledge_memories
+- 移除对 `format_draft_memory`、`get_exit_prompt` 的 import（`format_memories_xml` 保留）
 
-**影响**：`build_system_prompt` 有一个已存在的单元测试（`tests/unit/agentic_rag/test_middleware.py`），需要同步删除或迁移。
+简化后的 `build_system_prompt`：
+
+```python
+def build_system_prompt(base_prompt: str, state: dict, context: dict) -> str:
+    """仅拼接 knowledge_memories（单次调用内不变，不影响 cache）。"""
+    result = base_prompt
+    memories = context.get("knowledge_memories")
+    if memories:
+        result += "\n\n" + format_memories_xml(memories)
+    return result
+```
+
+**影响**：`tests/unit/agentic_rag/test_middleware.py` 中测试草稿记忆和 exit_prompt 拼接的用例需要调整。
 
 ### 4.2 `service.py` — 移除 middleware 注册 + 调整 cache 统计
 
-**a) `create_agent()` 移除 middleware**：
+**a) `create_agent()` 保持不变**：
 
-```python
-# 之前
-self._agent = create_agent(
-    ...,
-    middleware=[inject_draft_memory],
-)
-
-# 之后
-self._agent = create_agent(
-    ...,
-    # middleware 已移除，system prompt 不再动态拼接
-)
-```
+middleware 注册不动，`inject_draft_memory` 继续工作，只是功能简化为仅拼接 knowledge_memories。
 
 **b) `_log_cache_summary()` 改为 token 维度**：
 
@@ -159,8 +159,8 @@ if new_remaining == 0:
 
 | 文件 | 操作 | 风险等级 |
 |------|------|---------|
-| `src/knowflow/agentic_rag/middleware.py` | 删除 `build_system_prompt()` + `inject_draft_memory` | 中 |
-| `src/knowflow/agentic_rag/service.py` | 移除 middleware 注册；调整 `_log_cache_summary` | 低 |
+| `src/knowflow/agentic_rag/middleware.py` | 简化 `build_system_prompt()`，仅保留 knowledge_memories | 低 |
+| `src/knowflow/agentic_rag/service.py` | 调整 `_log_cache_summary` | 低 |
 | `src/knowflow/agentic_rag/tools.py` | `write_answer` 附加草稿表；`search_knowledge_base` 附加 exit_prompt | 中 |
 | `configs/prompts/agentic_system.md` | 文档更新 | 低 |
 | `tests/unit/agentic_rag/test_middleware.py` | 同步删除或迁移 | 低 |
