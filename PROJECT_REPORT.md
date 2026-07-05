@@ -248,9 +248,19 @@ Agent 与 chunk 之间的安全隔离层。Agent 只能看到 `[c0]`、`[c1]` �
 
 | 指标 | 得分 | 说明 |
 |------|------|------|
-| faithfulness | 95% | 生成回答的声明几乎全部可被检索上下文支撑 |
-| context_precision | 86% | 检索返回的信息高度聚焦于问题本身 |
-| context_recall | 75% | 参考答案中大部分关键事实被检索覆盖 |
+| faithfulness | **95%** | 生成回答的声明几乎全部可被检索上下文支撑 |
+| context_precision | **86%** | 检索返回的信息高度聚焦于问题本身 |
+| context_recall | **75%** | 参考答案中大部分关键事实被检索覆盖 |
+| factual_correctness | **84%** | 生成答案的事实声明覆盖了期望答案的绝大部分关键信息 |
+
+**Agentic 推理检索模式离线评估结果：**
+
+| 指标 | 得分 | 说明 |
+|------|------|------|
+| faithfulness | **91%** | Agent 多轮推理后的回答声明高度忠实于检索上下文 |
+| context_recall | **73%** | 多轮检索覆盖了参考答案中大部分必要事实 |
+| factual_correctness | **79%** | Agent 生成的答案覆盖了期望答案中近八成关键事实 |
+| non_llm_context_recall | **70%** | 黄金参考上下文约七成被多轮检索实际命中 |
 
 **为何 Agentic RAG 不含 context_precision：** Agentic RAG 中 source_pool 的 chunk 均为 LLM 在推理过程中主动引用，precision 天然接近 1.0，失去指标区分度。
 
@@ -349,7 +359,7 @@ Agent 与 chunk 之间的安全隔离层。Agent 只能看到 `[c0]`、`[c1]` �
 
 **职责：** 系统唯一的单线 RAG 行为入口，编排检索 → 上下文选择 → prompt 构造 → LLM 调用 → 结果校验 → 引用组装的全流程。
 
-**离线评估结果：** 在单线检索模式下，回答忠实度（faithfulness）达 95%、上下文精确率（context_precision）达 86%、上下文召回率（context_recall）达 75%，表明检索管线能够精准召回相关片段并基于证据生成可信回答。
+**离线评估结果：** 在单线检索模式下，**回答忠实度（faithfulness）达 95%、上下文精确率（context_precision）达 86%、上下文召回率（context_recall）达 75%、事实正确率（factual_correctness）达 84%**，表明检索管线能够精准召回相关片段并基于证据生成准确可信的回答。
 
 **核心设计：**
 - 通过共享工厂 `build_runtime_rag` 构建，保证在线服务和离线评估使用完全相同的 RAG 行为
@@ -367,11 +377,13 @@ Agent 与 chunk 之间的安全隔离层。Agent 只能看到 `[c0]`、`[c1]` �
 
 - 基于 LangChain 1.0 `create_agent` + LangGraph agentic loop
 - 两个自定义工具：search_knowledge_base（并发检索）、write_answer（记录发现）
-- @dynamic_prompt 中间件精简为仅注入知识记忆，草稿记忆和终止提示移至 write_answer 工具返回，使 system prompt 退化为纯静态文件，配合 DeepSeek KV Cache 前缀复用，单次查询 token 缓存命中率达 60% 以上、首轮调用达 98%
+- @dynamic_prompt 中间件精简为仅注入知识记忆，草稿记忆和终止提示移至 write_answer 工具返回，使 system prompt 退化为纯静态文件，配合 DeepSeek KV Cache 前缀复用，**单次查询 token 缓存命中率达 60% 以上、首轮调用达 98%**
 - 三层自律控制：语义去重、检索配额、退出提示
 - Marker 系统隔离 Agent 与真实 chunk_id
 - 消息清理释放上下文空间
 - 知识记忆（可选）：独立 Chroma collection，向量相似度查询历史推理结果，支持级联删除
+
+**离线评估结果：** 在 Agentic 推理模式下，**回答忠实度（faithfulness）达 91%、上下文召回率（context_recall）达 73%、事实正确率（factual_correctness）达 79%、非 LLM 上下文召回率（non_llm_context_recall）达 70%**，表明多轮迭代检索能够有效覆盖复杂问题的多面信息需求。配合 DeepSeek KV Cache 前缀复用机制，**单次查询的 token 缓存命中率达 60% 以上、首轮调用达 98%**，显著降低 LLM 调用成本。
 
 **与 Runtime RAG 的关系：** 两者共享 RetrievalService，但各自独立运行。Ask API 通过 mode 参数分发到对应服务。离线评估分别为两者建立独立的评估路径。
 
@@ -415,11 +427,11 @@ Agent 与 chunk 之间的安全隔离层。Agent 只能看到 `[c0]`、`[c1]` �
 
 **五种评估指标的技术说明：**
 
-- **faithfulness（回答忠实度）：** 将答案拆解为原子声明，用 LLM NLI 判断每个声明是否被检索到的上下文支撑。两个模式共用。单线检索模式下得分 95%。
-- **context_precision（上下文精确率）：** 判断每个检索到的上下文是否与参考答案相关。仅 Runtime RAG 使用，得分 86%，表明检索召回的信息高度聚焦于问题本身。
-- **context_recall（上下文召回率）：** 将参考答案拆解为声明，判断每个声明是否能被检索上下文支撑（LLM 版本）。两个模式共用，得分 75%，说明大部分参考答案的关键事实能够被检索覆盖。
-- **non_llm_context_recall：** 直接判断黄金参考上下文中有多少被实际检索到（基于字符串相似度，不调用 LLM）。仅 Runtime RAG 使用。
-- **factual_correctness（事实正确率，recall 模式）：** 将参考答案拆解为原子声明，用 LLM NLI 判断每个声明是否被生成答案支撑。替代 answer_relevancy。
+- **faithfulness（回答忠实度）：** 将答案拆解为原子声明，用 LLM NLI 判断每个声明是否被检索到的上下文支撑。两个模式共用。**单线检索模式得分 95%，Agentic 推理模式得分 91%**。
+- **context_precision（上下文精确率）：** 判断每个检索到的上下文是否与参考答案相关。仅 Runtime RAG 使用，**得分 86%**，表明检索召回的信息高度聚焦于问题本身。
+- **context_recall（上下文召回率）：** 将参考答案拆解为声明，判断每个声明是否能被检索上下文支撑（LLM 版本）。两个模式共用。**单线检索模式得分 75%，Agentic 推理模式得分 73%**。
+- **non_llm_context_recall：** 直接判断黄金参考上下文中有多少被实际检索到（基于字符串相似度，不调用 LLM）。**单线检索模式得分 72%，Agentic 推理模式得分 70%**。
+- **factual_correctness（事实正确率，recall 模式）：** 将参考答案拆解为原子声明，用 LLM NLI 判断每个声明是否被生成答案支撑。替代 answer_relevancy。**单线检索模式得分 84%，Agentic 推理模式得分 79%**。
 
 ### 4.10 Frontend 层
 
