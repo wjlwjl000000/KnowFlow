@@ -37,7 +37,7 @@ def agentic_rag_task(
     result = asyncio.run(service.ask(example["user_input"]))
 
     stats = service.last_cache_stats
-    hit_rate = (stats["hit_rate"] / 100) if stats else None
+    hit_rate = (stats["cache_hit_rate"] / 100) if stats else None
 
     return AgenticTaskOutput(
         answer=result.answerable,
