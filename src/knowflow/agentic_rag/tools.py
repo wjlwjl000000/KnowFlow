@@ -7,6 +7,7 @@ from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 
+from knowflow.agentic_rag.prompts import format_draft_memory, get_exit_prompt
 from knowflow.contracts.retrieval import CandidateNode
 
 
@@ -338,9 +339,23 @@ def make_write_answer():
                         id=msg.id,
                     ))
 
-            # Add the current tool's response
+            # Build summary content: confirmation + draft memory + (optional) exit prompt
+            content = f"已记录 {len(indexes)} 个子问题的掌握情况。"
+
+            # Append draft memory
+            draft_xml = format_draft_memory(
+                state.get("sub_queries", []),
+                master_info,
+            )
+            if draft_xml:
+                content += f"\n\n{draft_xml}"
+
+            # Append exit prompt when remaining_searches exhausted
+            if state.get("remaining_searches", 1) <= 0:
+                content += get_exit_prompt()
+
             message_updates.append(ToolMessage(
-                content=f"已记录 {len(indexes)} 个子问题的掌握情况。",
+                content=content,
                 tool_call_id=runtime.tool_call_id,
             ))
 
