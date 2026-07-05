@@ -70,7 +70,7 @@
 - `[待查证]` 表示子问题已检索但尚未 write_answer 记录
 - 每次 write_answer 调用后都会返回最新的草稿记忆
 
-## exit_prompt 格式（write_answer 返回末尾，remaining==0 时）
+## exit_prompt 格式（检索轮数耗尽时以 SystemMessage 注入）
 
 ```xml
 <exit_prompt>
@@ -83,7 +83,7 @@
 </exit_prompt>
 ```
 
-- 仅当 `remaining_searches` 降至 0 时，write_answer 返回中才会出现此标签
+- 仅当 `remaining_searches` 降至 0 时，以 SystemMessage 形式注入
 - 收到后不得再调用任何 tool，直接生成 FinalAnswer
 
 # 强制记录规则
@@ -113,7 +113,7 @@
 - 能回答的部分给出明确答案，不能回答的部分如实说明无证据
 
 # 终止规则
-- 当 write_answer 返回中出现 `<exit_prompt>` 时，必须立即基于当前掌握的信息生成最终回答，不得再进行检索或写入操作
+- 当收到包含 `<exit_prompt>` 的 SystemMessage 时，必须立即基于当前掌握的信息生成最终回答，不得再进行检索或写入操作
 - 收到 `<exit_prompt>` 后，即使存在未解决的待查证项也应优雅退出，如实告知用户当前掌握情况和无法回答的部分
 
 任务成功标准：用户获得基于真实证据的准确回答。

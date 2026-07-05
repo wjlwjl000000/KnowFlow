@@ -538,8 +538,8 @@ class TestWriteAnswerEdgeCases:
         assert "| 1 | q1 | 答1 |" in content
         assert "</draft_memory>" in content
 
-    def test_tool_message_includes_exit_prompt_when_no_remaining(self) -> None:
-        """write_answer ToolMessage should include <exit_prompt> when remaining_searches == 0."""
+    def test_system_message_includes_exit_prompt_when_no_remaining(self) -> None:
+        """SystemMessage with <exit_prompt> injected when remaining_searches == 0."""
         state: dict = {
             "sub_queries": ["q0"],
             "mastered_info": ["[待查证]"],
@@ -560,18 +560,15 @@ class TestWriteAnswerEdgeCases:
             runtime=runtime,
         )
 
+        from langchain_core.messages import SystemMessage
         msgs = result.update["messages"]
-        summary_msgs = [
-            m for m in msgs
-            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
-        ]
-        assert len(summary_msgs) == 1
-        content = summary_msgs[0].content
-        assert "<exit_prompt>" in content
-        assert "检索轮数已达上限" in content
+        sys_msgs = [m for m in msgs if isinstance(m, SystemMessage)]
+        assert len(sys_msgs) == 1
+        assert "<exit_prompt>" in sys_msgs[0].content
+        assert "检索轮数已达上限" in sys_msgs[0].content
 
-    def test_tool_message_no_exit_prompt_when_remaining_positive(self) -> None:
-        """write_answer ToolMessage should NOT include <exit_prompt> when remaining_searches > 0."""
+    def test_no_system_message_when_remaining_positive(self) -> None:
+        """No SystemMessage injected when remaining_searches > 0."""
         state: dict = {
             "sub_queries": ["q0"],
             "mastered_info": ["[待查证]"],
@@ -592,10 +589,7 @@ class TestWriteAnswerEdgeCases:
             runtime=runtime,
         )
 
+        from langchain_core.messages import SystemMessage
         msgs = result.update["messages"]
-        summary_msgs = [
-            m for m in msgs
-            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
-        ]
-        assert len(summary_msgs) == 1
-        assert "检索轮数已达上限" not in summary_msgs[0].content
+        sys_msgs = [m for m in msgs if isinstance(m, SystemMessage)]
+        assert len(sys_msgs) == 0

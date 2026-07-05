@@ -3,7 +3,7 @@ import json
 import os
 from typing import Any
 
-from langchain_core.messages import ToolMessage, RemoveMessage
+from langchain_core.messages import SystemMessage, ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 
@@ -339,10 +339,9 @@ def make_write_answer():
                         id=msg.id,
                     ))
 
-            # Build summary content: confirmation + draft memory + (optional) exit prompt
+            # Build summary content: confirmation + draft memory
             content = f"已记录 {len(indexes)} 个子问题的掌握情况。"
 
-            # Append draft memory
             draft_xml = format_draft_memory(
                 state.get("sub_queries", []),
                 master_info,
@@ -350,14 +349,16 @@ def make_write_answer():
             if draft_xml:
                 content += f"\n\n{draft_xml}"
 
-            # Append exit prompt when remaining_searches exhausted
-            if state.get("remaining_searches", 1) <= 0:
-                content += get_exit_prompt()
-
             message_updates.append(ToolMessage(
                 content=content,
                 tool_call_id=runtime.tool_call_id,
             ))
+
+            # Inject exit prompt as SystemMessage when remaining_searches exhausted.
+            # SystemMessage carries higher authority than ToolMessage and does
+            # not pollute the system prompt cache.
+            if state.get("remaining_searches", 1) <= 0:
+                message_updates.append(SystemMessage(content=get_exit_prompt()))
 
             return Command(update={
                 "mastered_info": master_info,
