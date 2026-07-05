@@ -71,7 +71,7 @@ EXPERIMENT_DATASET_LIMIT = 48
 EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
 
 
-from phoenix.evals import create_evaluator
+from phoenix.evals import create_evaluator, Score
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +86,8 @@ def _make_faithfulness(make_llm):
     def evaluate(input, output, expected):
         llm = make_llm()
         metric = Faithfulness(llm=llm)
-        return faithfulness_evaluator(input, output, expected, metric_factory=lambda: metric)
+        result = faithfulness_evaluator(input, output, expected, metric_factory=lambda: metric)
+        return Score(score=result["score"], explanation=result["explanation"])
     return evaluate
 
 
@@ -95,7 +96,8 @@ def _make_context_precision(make_llm):
     def evaluate(input, output, expected):
         llm = make_llm()
         metric = ContextPrecisionWithReference(llm=llm)
-        return context_precision_evaluator(input, output, expected, metric_factory=lambda: metric)
+        result = context_precision_evaluator(input, output, expected, metric_factory=lambda: metric)
+        return Score(score=result["score"], explanation=result["explanation"])
     return evaluate
 
 
@@ -104,7 +106,8 @@ def _make_context_recall(make_llm):
     def evaluate(input, output, expected):
         llm = make_llm()
         metric = ContextRecall(llm=llm)
-        return context_recall_evaluator(input, output, expected, metric_factory=lambda: metric)
+        result = context_recall_evaluator(input, output, expected, metric_factory=lambda: metric)
+        return Score(score=result["score"], explanation=result["explanation"])
     return evaluate
 
 
@@ -113,7 +116,8 @@ def _make_factual_correctness(make_llm):
     def evaluate(input, output, expected):
         llm = make_llm()
         metric = FactualCorrectness(llm=llm, mode="recall")
-        return factual_correctness_evaluator(input, output, expected, metric_factory=lambda: metric)
+        result = factual_correctness_evaluator(input, output, expected, metric_factory=lambda: metric)
+        return Score(score=result["score"], explanation=result["explanation"])
     return evaluate
 
 
