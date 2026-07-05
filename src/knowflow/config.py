@@ -92,6 +92,7 @@ class AgenticRAGConfig(ConfigModel):
 
     enabled: bool = True
     max_rounds: int = Field(default=3, ge=1, le=10)
+    top_n: int = Field(default=3, ge=1, le=20)
     model: AgenticModelConfig
     knowledge_memory: KnowledgeMemoryConfig = Field(
         default_factory=KnowledgeMemoryConfig
@@ -113,7 +114,14 @@ class EvaluationConfig(ConfigModel):
     evaluator_sets: dict[str, list[str]]
 
 
+class ServerConfig(ConfigModel):
+    """API server URL — local dev 直连 FastAPI，Docker 经 Gateway."""
+
+    api_url: str = "http://localhost:8000"
+
+
 class RuntimeConfig(ConfigModel):
+    server: ServerConfig = Field(default_factory=ServerConfig)
     knowledge_base: KnowledgeBaseConfig
     parser: ParserConfig
     embedding: EmbeddingConfig
