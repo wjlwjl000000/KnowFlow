@@ -145,7 +145,23 @@ def format_draft_memory(
 
 外层 `<draft_memory>` 提供语义边界，内层复用原有 markdown table 格式，紧凑省 token。
 
-**b) `write_answer` 尾部追加草稿记忆 + exit_prompt**：
+**b) `prompts.py` — `get_exit_prompt()` 改为 XML 包裹**：
+
+```python
+_EXIT_PROMPT = """
+<exit_prompt>
+
+## ⚠️ 检索轮数已达上限
+
+你已用完配置允许的最大检索轮数。请**立即**基于当前草稿记忆中的掌握信息，
+生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。
+
+</exit_prompt>"""
+```
+
+与 `<draft_memory>` 一致：XML 标签提供语义边界，内层保留 markdown 文本。
+
+**c) `write_answer` 尾部追加草稿记忆 + exit_prompt**：
 
 ```python
 state_dict = runtime.state
@@ -169,10 +185,11 @@ if state_dict.get("remaining_searches", 0) <= 0:
 
 ### 4.4 `agentic_system.md` — 文档同步
 
-**XML 标签参考表格新增 `<draft_memory>` 条目：**
+**XML 标签参考表格新增两条：**
 
 ```markdown
 | `<draft_memory>` | write_answer 返回中的草稿记忆，包含所有子问题及其掌握状态 |
+| `<exit_prompt>` | write_answer 返回中的终止提示，仅检索轮数耗尽时出现 |
 ```
 
 **格式示例新增：**
@@ -192,6 +209,15 @@ if state_dict.get("remaining_searches", 0) <= 0:
 ```
 ````
 
+## exit_prompt 格式（write_answer 返回末尾，remaining==0 时）
+
+```xml
+<exit_prompt>
+⚠️ 检索轮数已达上限
+...
+</exit_prompt>
+```
+
 **规则文字调整：**
 
 - Workflow 第 4 步「查看草稿记忆中的缺口」→「查看 write_answer 返回中 `<draft_memory>` 的缺口」
@@ -207,8 +233,8 @@ if state_dict.get("remaining_searches", 0) <= 0:
 | `src/knowflow/agentic_rag/middleware.py` | 简化 `build_system_prompt()`，仅保留 knowledge_memories | 低 |
 | `src/knowflow/agentic_rag/service.py` | 调整 `_log_cache_summary` | 低 |
 | `src/knowflow/agentic_rag/tools.py` | `write_answer` 附加 `<draft_memory>` + exit_prompt | 中 |
-| `src/knowflow/agentic_rag/prompts.py` | `format_draft_memory()` markdown table → XML | 低 |
-| `configs/prompts/agentic_system.md` | 新增 `<draft_memory>` 标签说明 + 规则文字更新 | 低 |
+| `src/knowflow/agentic_rag/prompts.py` | `format_draft_memory()` + `get_exit_prompt()` 加 XML 包裹 | 低 |
+| `configs/prompts/agentic_system.md` | 新增 `<draft_memory>`、`<exit_prompt>` 标签说明 + 规则文字更新 | 低 |
 | `tests/unit/agentic_rag/test_middleware.py` | 同步删除或迁移 | 低 |
 
 ---
@@ -225,7 +251,7 @@ if state_dict.get("remaining_searches", 0) <= 0:
 
 ## 7. 不变项
 
-- `prompts.py` 中三大函数保留：`format_draft_memory`（格式改为 XML）、`format_memories_xml`（不变）、`get_exit_prompt`（不变）
+- `prompts.py` 中三大函数保留：`format_draft_memory`（加 `<draft_memory>` 包裹）、`format_memories_xml`（不变）、`get_exit_prompt`（加 `<exit_prompt>` 包裹）
 - knowledge_memories 的查询、格式化、注入方式完全不变
 - Agent loop 行为不变（LLM 收到的信息内容等价，仅位置变化）
 - Runtime RAG 管线不受影响
