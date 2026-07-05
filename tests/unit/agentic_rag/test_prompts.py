@@ -26,8 +26,10 @@ class TestLoadStaticPrompt:
 class TestExitPrompt:
     def test_contains_key_instructions(self) -> None:
         exit_prompt = get_exit_prompt()
+        assert "<exit_prompt>" in exit_prompt
+        assert "</exit_prompt>" in exit_prompt
         assert "检索轮数已达上限" in exit_prompt
-        assert "<final_answer>" in exit_prompt
+        assert "FinalAnswer" in exit_prompt
         assert "不得再调用任何 tool" in exit_prompt
 
 
@@ -41,7 +43,9 @@ class TestFormatDraftMemory:
             sub_queries=["差旅报销上限？", "审批人是谁？"],
             mastered_info=["住宿500元/晚", "[待查证]"],
         )
-        assert "## 草稿记忆" in result
+        assert "<draft_memory>" in result
+        assert "</draft_memory>" in result
+        assert "| # | 子问题 | 掌握情况 |" in result
         assert "| 0 | 差旅报销上限？ | 住宿500元/晚 |" in result
         assert "| 1 | 审批人是谁？ | [待查证] |" in result
 
@@ -51,6 +55,7 @@ class TestFormatDraftMemory:
             mastered_info=["无法回答此问题：知识库中未找到相关信息"],
         )
         assert "无法回答此问题" in result
+        assert "<draft_memory>" in result
 
 
 class TestFormatMemoriesXML:
