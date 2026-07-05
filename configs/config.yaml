@@ -6,7 +6,7 @@ knowledge_base:
   root: knowledge_base
   registry: documents.json
   documents_dir: documents
-  dataset: evaluation_dataset.csv
+  dataset: test.csv
 parser:
   type: markdown
   chunk_size: 1024

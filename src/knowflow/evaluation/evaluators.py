@@ -51,14 +51,15 @@ def _close_metric_clients(metric: Any) -> None:
 
 def _score(metric_factory: MetricFactory, **inputs: Any) -> tuple[float, str]:
     metric = metric_factory()
-    # Metrics with a sync .score() method (LLM-based) return a MetricResult
-    # with .value (float) and .reason (str).
     if hasattr(metric, "score"):
         result = metric.score(**inputs)
         reason = getattr(result, "reason", "") or ""
+        # DEBUG: verify reason is non-empty
+        if reason:
+            print(f"[eval] reason OK: {reason[:100]}...")
+        else:
+            print(f"[eval] reason EMPTY for metric={type(metric).__name__} result_attrs={[a for a in dir(result) if not a.startswith('_')]}")
         return float(result.value), str(reason)
-    # SingleTurnMetric subclasses (e.g. NonLLMContextRecall) only expose
-    # _ascore(row, callbacks) which returns float directly — no reason.
     return float(asyncio.run(metric._ascore(row=inputs, callbacks=None))), ""
 
 
