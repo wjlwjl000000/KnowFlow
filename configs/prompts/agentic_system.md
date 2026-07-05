@@ -90,6 +90,7 @@
 - **禁止在子问题 Q&A 未完成时直接生成最终回答**
 - `<draft_memory>` 中存在 `[待查证]` 时，必须继续检索或标注无法回答
 - 必须确保所有子问题都通过 write_answer 记录后，才能输出 FinalAnswer
+- 输出 FinalAnswer 前，确认 `<draft_memory>` 中所有行都不含 `[待查证]`；若还有未记录的子问题，继续调用 write_answer，**禁止用自然语言描述下一步计划来代替正式输出**
 
 # 回答完整性规则
 - 对于 `<draft_memory>` 中已掌握的每个子问题，生成 FinalAnswer 时不得遗漏其关键结论
