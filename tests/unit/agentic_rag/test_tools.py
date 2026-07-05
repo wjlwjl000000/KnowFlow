@@ -501,3 +501,101 @@ class TestWriteAnswerEdgeCases:
             isinstance(m, ToolMessage) and "已记录" in str(m.content)
             for m in msgs
         )
+
+    def test_tool_message_includes_draft_memory(self) -> None:
+        """write_answer ToolMessage should include <draft_memory>."""
+        state: dict = {
+            "sub_queries": ["q0", "q1"],
+            "mastered_info": ["[待查证]", "[待查证]"],
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "[c0]": {"chunk_id": "id_a", "content": "c0", "title": "t0", "source_path": ""},
+                "[c1]": {"chunk_id": "id_b", "content": "c1", "title": "t1", "source_path": ""},
+            },
+            "remaining_searches": 2,
+        }
+
+        write_answer_fn = make_write_answer()
+        runtime = _make_fake_runtime(state)
+
+        result = write_answer_fn(
+            indexes=[0, 1],
+            answers=["答0", "答1"],
+            markers=[["[c0]"], ["[c1]"]],
+            runtime=runtime,
+        )
+
+        assert isinstance(result, Command)
+        msgs = result.update["messages"]
+        summary_msgs = [
+            m for m in msgs
+            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
+        ]
+        assert len(summary_msgs) == 1
+        content = summary_msgs[0].content
+        assert "<draft_memory>" in content
+        assert "| 0 | q0 | 答0 |" in content
+        assert "| 1 | q1 | 答1 |" in content
+        assert "</draft_memory>" in content
+
+    def test_tool_message_includes_exit_prompt_when_no_remaining(self) -> None:
+        """write_answer ToolMessage should include <exit_prompt> when remaining_searches == 0."""
+        state: dict = {
+            "sub_queries": ["q0"],
+            "mastered_info": ["[待查证]"],
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "[c0]": {"chunk_id": "id_a", "content": "c0", "title": "t0", "source_path": ""},
+            },
+            "remaining_searches": 0,
+        }
+
+        write_answer_fn = make_write_answer()
+        runtime = _make_fake_runtime(state)
+
+        result = write_answer_fn(
+            indexes=[0],
+            answers=["答0"],
+            markers=[["[c0]"]],
+            runtime=runtime,
+        )
+
+        msgs = result.update["messages"]
+        summary_msgs = [
+            m for m in msgs
+            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
+        ]
+        assert len(summary_msgs) == 1
+        content = summary_msgs[0].content
+        assert "<exit_prompt>" in content
+        assert "检索轮数已达上限" in content
+
+    def test_tool_message_no_exit_prompt_when_remaining_positive(self) -> None:
+        """write_answer ToolMessage should NOT include <exit_prompt> when remaining_searches > 0."""
+        state: dict = {
+            "sub_queries": ["q0"],
+            "mastered_info": ["[待查证]"],
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "[c0]": {"chunk_id": "id_a", "content": "c0", "title": "t0", "source_path": ""},
+            },
+            "remaining_searches": 2,
+        }
+
+        write_answer_fn = make_write_answer()
+        runtime = _make_fake_runtime(state)
+
+        result = write_answer_fn(
+            indexes=[0],
+            answers=["答0"],
+            markers=[["[c0]"]],
+            runtime=runtime,
+        )
+
+        msgs = result.update["messages"]
+        summary_msgs = [
+            m for m in msgs
+            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
+        ]
+        assert len(summary_msgs) == 1
+        assert "检索轮数已达上限" not in summary_msgs[0].content
