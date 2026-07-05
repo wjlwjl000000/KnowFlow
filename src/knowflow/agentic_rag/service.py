@@ -168,17 +168,19 @@ class AgenticRAGService:
     # ------------------------------------------------------------------
 
     def _log_cache_summary(self, messages: list) -> None:
-        """Aggregate usage_metadata across all AIMessages, print token-level cache stats."""
+        """Aggregate usage_metadata across all AIMessages, print per-call + summary cache stats."""
         total_calls = 0
         total_input = 0
         total_cached = 0
         total_output = 0
+        call_num = 0
 
         for msg in messages:
             usage = getattr(msg, "usage_metadata", None)
             if not usage:
                 continue
             total_calls += 1
+            call_num += 1
             inp = usage.get("input_tokens", 0)
             out = usage.get("output_tokens", 0)
             details = usage.get("input_token_details", {}) or {}
@@ -188,6 +190,14 @@ class AgenticRAGService:
             total_cached += cached
             total_output += out
 
+            # Per-call log
+            call_pct = cached / inp * 100 if inp > 0 else 0
+            print(
+                f"[cache] call#{call_num}: "
+                f"in={inp} cached={cached} out={out} "
+                f"({call_pct:.0f}% hit)"
+            )
+
         if total_calls == 0:
             self._last_cache_stats = None
             return
@@ -196,8 +206,8 @@ class AgenticRAGService:
             total_cached / total_input * 100 if total_input > 0 else 0
         )
         print(
-            f"[cache] {total_calls} LLM calls | "
-            f"tokens: in={total_input} cached={total_cached} out={total_output} "
+            f"[cache] summary: {total_calls} calls | "
+            f"tokens in={total_input} cached={total_cached} out={total_output} "
             f"({cache_hit_rate:.0f}%)"
         )
 
