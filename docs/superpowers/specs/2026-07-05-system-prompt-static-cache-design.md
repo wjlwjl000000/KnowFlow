@@ -123,25 +123,27 @@ print(f"cache: {total_cached}/{total_input} input tokens ({cache_hit_rate:.0f}%)
 
 ### 4.3 `tools.py` — `write_answer` 追加动态内容 + `prompts.py` 格式变更
 
-**a) `prompts.py` — `format_draft_memory()` 改为 XML 格式**：
+**a) `prompts.py` — `format_draft_memory()` 改为 XML 包裹 markdown table**：
 
 ```python
 def format_draft_memory(
     sub_queries: list[str], mastered_info: list[str]
 ) -> str:
-    """Format draft memory as <draft_memory> XML for write_answer ToolMessage."""
+    """Format draft memory as <draft_memory> wrapping a markdown table."""
     if not sub_queries:
         return ""
 
-    parts = ["<draft_memory>"]
+    lines = ["<draft_memory>", ""]
+    lines.append("| # | 子问题 | 掌握情况 |")
+    lines.append("|---|--------|---------|")
     for i, (sq, mi) in enumerate(zip(sub_queries, mastered_info)):
-        parts.append(f'  <item index="{i}">')
-        parts.append(f"    <question>{sq}</question>")
-        parts.append(f"    <answer>{mi}</answer>")
-        parts.append("  </item>")
-    parts.append("</draft_memory>")
-    return "\n".join(parts)
+        lines.append(f"| {i} | {sq} | {mi} |")
+    lines.append("")
+    lines.append("</draft_memory>")
+    return "\n".join(lines)
 ```
+
+外层 `<draft_memory>` 提供语义边界，内层复用原有 markdown table 格式，紧凑省 token。
 
 **b) `write_answer` 尾部追加草稿记忆 + exit_prompt**：
 
@@ -180,10 +182,12 @@ if state_dict.get("remaining_searches", 0) <= 0:
 
 ```xml
 <draft_memory>
-  <item index="0">
-    <question>子问题文本</question>
-    <answer>基于 chunk 证据的具体答案 / [待查证] / 无法回答：<原因></answer>
-  </item>
+
+| # | 子问题 | 掌握情况 |
+|---|--------|---------|
+| 0 | 员工差旅报销上限是多少？ | 根据政策，国内住宿上限 500 元/晚 |
+| 1 | 超出上限由谁审批？ | [待查证] |
+
 </draft_memory>
 ```
 ````
