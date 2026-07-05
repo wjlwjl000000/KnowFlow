@@ -54,11 +54,9 @@ def _score(metric_factory: MetricFactory, **inputs: Any) -> tuple[float, str]:
     if hasattr(metric, "score"):
         result = metric.score(**inputs)
         reason = getattr(result, "reason", "") or ""
-        # DEBUG: verify reason is non-empty
-        if reason:
-            print(f"[eval] reason OK: {reason[:100]}...")
-        else:
-            print(f"[eval] reason EMPTY for metric={type(metric).__name__} result_attrs={[a for a in dir(result) if not a.startswith('_')]}")
+        # DEBUG: inspect full result structure
+        d = result.to_dict() if hasattr(result, "to_dict") else {}
+        print(f"[eval] metric={type(metric).__name__} value={result.value} reason={result.reason!r} dict_keys={list(d.keys())} reason_val={d.get('reason', 'MISSING')!r}")
         return float(result.value), str(reason)
     return float(asyncio.run(metric._ascore(row=inputs, callbacks=None))), ""
 
