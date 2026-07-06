@@ -15,32 +15,6 @@ from knowflow.contracts.retrieval import CandidateNode
 # Marker helpers
 # ---------------------------------------------------------------------------
 
-def _assign_markers(
-    nodes: list[CandidateNode],
-    marker_map: dict[str, dict],
-    start: int,
-) -> str:
-    """Build XML chunk elements with sequential markers, populate marker_map."""
-    parts: list[str] = []
-    for i, node in enumerate(nodes):
-        marker = f"[c{start + i}]"
-        marker_map[marker] = {
-            "chunk_id": node.metadata.doc_id,
-            "content": node.content,
-            "title": node.metadata.title,
-            "source_path": node.metadata.source_path,
-        }
-        parts.append(
-            f'    <chunk marker="{marker}" '
-            f'doc_id="{node.metadata.doc_id}" '
-            f'title="{node.metadata.title}" '
-            f'score="{node.score:.2f}">'
-        )
-        parts.append(f"      {node.content}")
-        parts.append("    </chunk>")
-    return "\n".join(parts)
-
-
 def _build_search_results_xml(
     sub_queries: list[str],
     results: list[list[CandidateNode]],
@@ -48,18 +22,47 @@ def _build_search_results_xml(
     start_offset: int,
     duplicates: list[str] | None = None,
 ) -> str:
-    """Build the full <search_results> XML response."""
+    """Build a flat, deduplicated <search_results> XML response.
+
+    Chunks are deduplicated by *doc_id* across all sub_queries within this
+    call.  Each unique chunk is emitted once with a ``querys`` attribute
+    listing every sub_query that retrieved it.
+    """
     parts = ["<search_results>"]
 
-    marker_idx = 0
-    for i, (query, nodes) in enumerate(zip(sub_queries, results)):
-        actual_idx = start_offset + i
-        parts.append(f'  <sub_query index="{actual_idx}" query="{query}">')
-        parts.append(f"    <chunks_retrieved>{len(nodes)}</chunks_retrieved>")
-        chunks_xml = _assign_markers(nodes, marker_map, start=marker_idx)
-        parts.append(chunks_xml)
-        parts.append("  </sub_query>")
-        marker_idx += len(nodes)
+    # --- dedup: doc_id → (node, set of query texts) ---
+    unique: dict[str, tuple[CandidateNode, set[str]]] = {}
+    for query, nodes in zip(sub_queries, results):
+        for node in nodes:
+            doc_id = node.metadata.doc_id
+            if doc_id in unique:
+                unique[doc_id][1].add(query)
+            else:
+                unique[doc_id] = (node, {query})
+
+    parts.append(f"  <chunks_retrieved>{len(unique)}</chunks_retrieved>")
+
+    # --- assign markers & emit chunks ---
+    for i, (doc_id, (node, querys)) in enumerate(unique.items()):
+        marker = f"c{start_offset + i}"
+        marker_map[marker] = {
+            "chunk_id": doc_id,
+            "content": node.content,
+            "title": node.metadata.title,
+            "source_path": node.metadata.source_path,
+        }
+        parts.append(
+            f'  <chunk marker="{marker}" '
+            f'doc_id="{doc_id}" '
+            f'title="{node.metadata.title}" '
+            f'score="{node.score:.2f}">'
+        )
+        parts.append("    <querys>")
+        for q in sorted(querys):
+            parts.append(f"      <q>{q}</q>")
+        parts.append("    </querys>")
+        parts.append(f"    {node.content}")
+        parts.append("  </chunk>")
 
     if duplicates:
         parts.append("  <duplicates_skipped>")
@@ -170,8 +173,8 @@ def make_search_knowledge_base(
           如 ["员工差旅报销上限是多少？", "超出上限由谁审批？"]，而非实体名词列表。
 
         返回
-        <search_results> 内包含 <sub_query> 元素，每个元素下有
-        <chunks_retrieved> 数量及 <chunk marker="[cN]"> 的 XML 包裹的 chunk 内容。
+        <search_results> 内包含去重后的 <chunk> 元素，
+        每个 chunk 带有 marker="cN" 和 querys（命中该 chunk 的子问题列表）。
 
         注意：runtime 参数由系统自动注入，调用时无需也不应传入。
         """
@@ -273,7 +276,7 @@ def make_write_answer():
         - indexes: 要记录的子问题索引列表（0-based，对应草稿记忆中的 # 列）
         - answers: 各子问题的答案文本，基于检索到的 chunk 证据撰写
         - markers: 各子问题引用的 chunk marker 列表，
-          如 [["[c0]", "[c1]"], ["[c3]"]]
+          如 ["c0", "c1"]
           每个 marker 来自 search_knowledge_base 返回的 <chunk marker="...">
           ⚠️ 必须引用检索结果中所有支撑该答案的 chunk，不得遗漏任何一个相关 marker
 
@@ -316,8 +319,9 @@ def make_write_answer():
                     })
 
                 for m in marker_list:
-                    # Normalize marker: LLM may pass "c0" instead of "[c0]"
-                    normalized = m if "[" in m else f"[{m}]"
+                    # Normalize marker: LLM may pass "[c0]" or "0" instead of "c0"
+                    m_clean = m.strip("[]")
+                    normalized = m_clean if m_clean.startswith("c") else f"c{m_clean}"
                     if normalized in marker_map:
                         entry = marker_map[normalized]
                         # Dedup by chunk_id

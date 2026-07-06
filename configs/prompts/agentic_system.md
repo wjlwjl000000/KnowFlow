@@ -55,11 +55,20 @@
 ## search_knowledge_base 返回格式
 ```xml
 <search_results>
-  <sub_query index="0" query="子问题文本">
-    <chunks_retrieved>N</chunks_retrieved>
-    <chunk marker="[c0]" doc_id="..." title="文档标题" score="0.92">chunk 原始内容</chunk>
-    <chunk marker="[c1]" doc_id="..." title="文档标题" score="0.87">chunk 原始内容</chunk>
-  </sub_query>
+  <chunks_retrieved>N</chunks_retrieved>
+  <chunk marker="c0" doc_id="..." title="文档标题" score="0.92">
+    <querys>
+      <q>子问题1</q>
+      <q>子问题2</q>
+    </querys>
+    chunk 原始内容
+  </chunk>
+  <chunk marker="c1" doc_id="..." title="文档标题" score="0.87">
+    <querys>
+      <q>子问题3</q>
+    </querys>
+    chunk 原始内容
+  </chunk>
   <duplicates_skipped>
     <query>重复的子问题文本</query>
     <hint>该问题已检索过，请检查草稿记忆或拆分为更细的子问题</hint>
@@ -67,7 +76,9 @@
 </search_results>
 ```
 
-- `marker` 是 chunk 的唯一标记，用于在 write_answer 中引用
+- chunk 已按文档去重，同一文档只出现一次
+- `marker` 是 chunk 的唯一标记（格式 `cN`），用于在 write_answer 中引用
+- `<querys>` 列出所有命中此 chunk 的子问题，每个问题包裹在 `<q>` 标签中
 - `duplicates_skipped` 仅在存在重复子问题时出现
 
 ## knowledge_memories 格式（由系统自动注入）
@@ -123,7 +134,7 @@
 
 ```xml
 <answerable>
-基于检索证据可以直接回答的内容。用自然语言表述，不得出现 chunk marker（如 [c0]）。
+基于检索证据可以直接回答的内容。用自然语言表述，不得出现 chunk marker（如 c0）。
 </answerable>
 <unanswerable>
 无法回答的部分及原因（证据不足、未检索到等）。若全部可回答，省略此标签。
