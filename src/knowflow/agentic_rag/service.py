@@ -102,7 +102,7 @@ class AgenticRAGService:
         # Run agent — remaining_searches initialised from config.max_rounds
         result = await self._agent.ainvoke(
             {
-                "messages": [HumanMessage(content=question)],
+                "messages": [HumanMessage(content=f"<user_question>{question}</user_question>")],
                 "remaining_searches": self._config.max_rounds,
             },
             context={
@@ -117,9 +117,29 @@ class AgenticRAGService:
         # --- 缓存命中汇总 ---
         self._log_cache_summary(result.get("messages", []))
 
+        # ── 上游监控：解析前，记录 LLM 原始输出结构 ──
+        messages: list = result.get("messages", [])
+        ai_msgs = [
+            m for m in messages
+            if getattr(m, "type", None) in (None, "ai")
+            and isinstance(getattr(m, "content", None), str)
+            and getattr(m, "content", "").strip()
+        ]
+        last_ai = ai_msgs[-1] if ai_msgs else None
+        _has_ans_tag = bool(last_ai and "<answerable>" in last_ai.content) if last_ai else False
+        _has_unans_tag = bool(last_ai and "<unanswerable>" in last_ai.content) if last_ai else False
+        _preview = repr(last_ai.content[:150]) if last_ai else "N/A"
+        print(
+            f"[ask] upstream: total_msgs={len(messages)}, "
+            f"ai_with_text={len(ai_msgs)}, "
+            f"has_answerable_tag={_has_ans_tag}, "
+            f"has_unanswerable_tag={_has_unans_tag}, "
+            f"last_ai_preview={_preview}"
+        )
+
         # Extract answerable / unanswerable from the agent's final text output.
         # The system prompt instructs the LLM to wrap them in XML tags.
-        final_answer = self._parse_final_message(result.get("messages", []))
+        final_answer = self._parse_final_message(messages)
 
         # Inject sources from source_pool into FinalAnswer.
         # sources: list[str] for evaluation (backward-compatible)
@@ -136,6 +156,29 @@ class AgenticRAGService:
                 }
                 for item in source_pool
             ]
+
+        # ── 下游监控：解析 + 来源注入后，检查结果健康度 ──
+        sources_count = len(final_answer.sources or [])
+        ans_preview = final_answer.answerable[:100] if final_answer.answerable else ""
+        print(
+            f"[ask] downstream: "
+            f"answerable_len={len(final_answer.answerable)}, "
+            f"answerable_preview={ans_preview!r}, "
+            f"unanswerable={'set' if final_answer.unanswerable else 'None'}, "
+            f"sources={sources_count}"
+        )
+        _refusal_kw = ("无法回答", "不能回答", "没有找到", "未检索到", "无法提供")
+        _looks_like_refusal = any(kw in final_answer.answerable for kw in _refusal_kw)
+
+        if not final_answer.answerable and not final_answer.unanswerable:
+            print("[ask] ⚠️ HEALTH: both empty — parser fallback triggered")
+        elif not final_answer.answerable and final_answer.unanswerable:
+            if sources_count > 0:
+                print("[ask] ⚠️ HEALTH: unanswerable but sources exist — possible hallucinated refusal")
+        elif final_answer.answerable and sources_count == 0:
+            print("[ask] ⚠️ HEALTH: answerable without sources — LLM answered without evidence")
+        elif _looks_like_refusal and sources_count > 0:
+            print("[ask] ⚠️ HEALTH: answerable looks like refusal but sources exist — possible no-tag fallback")
 
         # Phase 2: precipitation check
         if (
@@ -168,18 +211,19 @@ class AgenticRAGService:
     # ------------------------------------------------------------------
 
     def _log_cache_summary(self, messages: list) -> None:
-        """Aggregate usage_metadata across all AIMessages, print and cache stats."""
+        """Aggregate usage_metadata across all AIMessages, print per-call + summary cache stats."""
         total_calls = 0
-        hit_calls = 0
         total_input = 0
         total_cached = 0
         total_output = 0
+        call_num = 0
 
         for msg in messages:
             usage = getattr(msg, "usage_metadata", None)
             if not usage:
                 continue
             total_calls += 1
+            call_num += 1
             inp = usage.get("input_tokens", 0)
             out = usage.get("output_tokens", 0)
             details = usage.get("input_token_details", {}) or {}
@@ -188,27 +232,34 @@ class AgenticRAGService:
             total_input += inp
             total_cached += cached
             total_output += out
-            if cached > 0:
-                hit_calls += 1
+
+            # Per-call log
+            call_pct = cached / inp * 100 if inp > 0 else 0
+            print(
+                f"[cache] call#{call_num}: "
+                f"in={inp} cached={cached} out={out} "
+                f"({call_pct:.0f}% hit)"
+            )
 
         if total_calls == 0:
             self._last_cache_stats = None
             return
 
-        hit_rate = hit_calls / total_calls * 100
+        cache_hit_rate = (
+            total_cached / total_input * 100 if total_input > 0 else 0
+        )
         print(
-            f"[cache] {total_calls} LLM calls | "
-            f"hits={hit_calls}/{total_calls} ({hit_rate:.0f}%) | "
-            f"tokens: in={total_input} cached={total_cached} out={total_output}"
+            f"[cache] summary: {total_calls} calls | "
+            f"tokens in={total_input} cached={total_cached} out={total_output} "
+            f"({cache_hit_rate:.0f}%)"
         )
 
         self._last_cache_stats = {
             "calls": total_calls,
-            "hits": hit_calls,
-            "hit_rate": hit_rate,
             "input_tokens": total_input,
             "cached_tokens": total_cached,
             "output_tokens": total_output,
+            "cache_hit_rate": cache_hit_rate,
         }
 
     @staticmethod
@@ -222,9 +273,23 @@ class AgenticRAGService:
         # Walk backwards to find the last meaningful AI message
         for msg in reversed(messages):
             content = getattr(msg, "content", None)
-            if not isinstance(content, str) or not content.strip():
+            msg_type = getattr(msg, "type", None)
+
+            # ── 跳过原因日志 ──
+            if not isinstance(content, str):
+                print(
+                    f"[parse] skip: content type={type(content).__name__}, "
+                    f"msg_type={msg_type}"
+                )
                 continue
-            if getattr(msg, "type", None) not in (None, "ai"):
+            if not content.strip():
+                print(f"[parse] skip: empty content, msg_type={msg_type}")
+                continue
+            if msg_type not in (None, "ai"):
+                print(
+                    f"[parse] skip: msg_type={msg_type}, "
+                    f"preview={content[:80]!r}"
+                )
                 continue
 
             m_answerable = _ANSWERABLE_RE.search(content)
@@ -234,12 +299,22 @@ class AgenticRAGService:
             unanswerable = m_unanswerable.group(1).strip() if m_unanswerable else None
 
             if answerable or unanswerable is not None:
+                print(
+                    f"[parse] tags matched: "
+                    f"answerable_len={len(answerable)}, "
+                    f"unanswerable={'set' if unanswerable is not None else 'None'}"
+                )
                 return FinalAnswer(
                     answerable=answerable,
                     unanswerable=unanswerable,
                 )
 
             # No tags found — treat the whole content as answerable
+            print(
+                f"[parse] no tags found, using full content as answerable "
+                f"(len={len(content.strip())}, preview={content.strip()[:100]!r})"
+            )
             return FinalAnswer(answerable=content.strip())
 
+        print("[parse] no parseable AI message found, using default fallback")
         return FinalAnswer(answerable="知识库无法回答此问题")

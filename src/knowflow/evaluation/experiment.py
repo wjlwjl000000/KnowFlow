@@ -37,7 +37,18 @@ def agentic_rag_task(
     result = asyncio.run(service.ask(example["user_input"]))
 
     stats = service.last_cache_stats
-    hit_rate = (stats["hit_rate"] / 100) if stats else None
+    hit_rate = (stats["cache_hit_rate"] / 100) if stats else None
+
+    ans_preview = result.answerable[:100] if result.answerable else ""
+    sources_n = len(result.sources or [])
+    unans = "set" if result.unanswerable else "None"
+    print(
+        f"[eval] answer_len={len(result.answerable)}, "
+        f"answer_preview={ans_preview!r}, "
+        f"unanswerable={unans}, "
+        f"sources={sources_n}, "
+        f"cache_hit={hit_rate}"
+    )
 
     return AgenticTaskOutput(
         answer=result.answerable,
