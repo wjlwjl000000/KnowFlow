@@ -64,7 +64,7 @@ agentic_rag:
     provider: deepseek
     model: deepseek-v4-flash
   knowledge_memory:
-    enabled: true
+    enabled: false
     similarity_threshold: 0.85
     memory_top_k: 3
     min_chunk_count: 2
