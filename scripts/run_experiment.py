@@ -244,12 +244,30 @@ def _build_agentic_rag_service():
     from knowflow.retrieval.service import QueryRewriter
     query_rewriter = QueryRewriter(cfg.query_rewriter) if cfg.query_rewriter.enabled else None
 
+    # Phase 2: knowledge memory for cross-chunk reasoning cache
+    km_config = cfg.agentic_rag.knowledge_memory
+    knowledge_memory = None
+    if km_config.enabled:
+        from knowflow.agentic_rag.knowledge_memory import KnowledgeMemoryService
+        embed_model = runtime._retrieval._embed_model
+        embed_fn = (
+            getattr(embed_model, "embed_texts", None)
+            or embed_model.embed_documents
+        )
+        km_persist_dir = os.path.join(cfg.knowledge_base.root, ".knowledge_memory")
+        knowledge_memory = KnowledgeMemoryService(
+            persist_dir=km_persist_dir,
+            embed_fn=embed_fn,
+            similarity_threshold=km_config.similarity_threshold,
+        )
+
     service = AgenticRAGService(
         retrieval_service=runtime._retrieval,
         llm=agent_llm,
         config=cfg.agentic_rag,
         retriever_config=cfg.retriever,
         query_rewriter=query_rewriter,
+        knowledge_memory=knowledge_memory,
     )
     return service, cfg
 
