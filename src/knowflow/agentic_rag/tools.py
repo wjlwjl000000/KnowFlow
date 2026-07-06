@@ -30,21 +30,22 @@ def _build_search_results_xml(
     """
     parts = ["<search_results>"]
 
-    # --- dedup: doc_id → (node, set of query texts) ---
+    # --- dedup by content (same doc can have many chunks) ---
     unique: dict[str, tuple[CandidateNode, set[str]]] = {}
     for query, nodes in zip(sub_queries, results):
         for node in nodes:
-            doc_id = node.metadata.doc_id
-            if doc_id in unique:
-                unique[doc_id][1].add(query)
+            key = node.content
+            if key in unique:
+                unique[key][1].add(query)
             else:
-                unique[doc_id] = (node, {query})
+                unique[key] = (node, {query})
 
     parts.append(f"  <chunks_retrieved>{len(unique)}</chunks_retrieved>")
 
     # --- assign markers & emit chunks ---
-    for i, (doc_id, (node, querys)) in enumerate(unique.items()):
+    for i, (_, (node, querys)) in enumerate(unique.items()):
         marker = f"c{start_offset + i}"
+        doc_id = node.metadata.doc_id
         marker_map[marker] = {
             "chunk_id": doc_id,
             "content": node.content,
@@ -289,8 +290,9 @@ def make_write_answer():
             marker_map: dict[str, dict] = dict(state.get("marker_to_chunk_id", {}))
             source_pool: list[dict] = list(state.get("source_pool", []))
 
-            # Track existing chunk_ids for O(1) cross-round dedup
-            seen_ids: set[str] = {item["chunk_id"] for item in source_pool}
+            # Track existing content for O(1) cross-round dedup (content is the
+            # real chunk identity — doc_id is shared by all chunks of a document)
+            seen_content: set[str] = {item["content"] for item in source_pool}
             new_entries: list[dict] = []
 
             if not (len(indexes) == len(answers) == len(markers)):
@@ -328,9 +330,9 @@ def make_write_answer():
                     normalized = m_clean if m_clean.startswith("c") else f"c{m_clean}"
                     if normalized in marker_map:
                         entry = marker_map[normalized]
-                        cid = entry["chunk_id"]
-                        if cid not in seen_ids:
-                            seen_ids.add(cid)
+                        c = entry["content"]
+                        if c not in seen_content:
+                            seen_content.add(c)
                             new_entries.append(entry)
 
             # Build message updates: replace old search messages with placeholder
