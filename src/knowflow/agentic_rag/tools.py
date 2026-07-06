@@ -334,32 +334,8 @@ def make_write_answer():
                             new_entries.append(entry)
 
             # Build message updates: replace old search messages with placeholder
-            # and clear write_answer tool_call args (answers already in draft_memory)
             messages = state.get("messages", [])
             message_updates = []
-
-            # Clear write_answer args from the parent AI message
-            for msg in messages:
-                if not (hasattr(msg, "tool_calls") and msg.tool_calls):
-                    continue
-                for tc in msg.tool_calls:
-                    if tc.get("id") == runtime.tool_call_id:
-                        new_tcs = [
-                            {**t, "args": {}} if t.get("id") == runtime.tool_call_id else t
-                            for t in msg.tool_calls
-                        ]
-                        message_updates.append(RemoveMessage(id=msg.id))
-                        from langchain_core.messages import AIMessage
-                        message_updates.append(AIMessage(
-                            content=getattr(msg, "content", ""),
-                            tool_calls=new_tcs,
-                            id=msg.id,
-                        ))
-                        break
-                else:
-                    continue
-                break
-
             for msg in messages:
                 if (
                     isinstance(msg, ToolMessage)
