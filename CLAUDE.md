@@ -43,10 +43,9 @@ If a command fails:
 
 ## 3.1 Git Workflow
 
-- The `claude` branch is the primary development and integration branch.
-- Never develop directly on the `main` branch. Never merge into the `main` branch — `main` must not be polluted.
-- New feature branches must be created from the `claude` branch, not from `main`.
-- Use a dedicated git branch for each feature, module, fix, or experimental task.
+- The `main` branch is the primary development branch.
+- Use a dedicated git branch for each feature, module, fix, or experimental task when appropriate.
+- For small fixes, direct development on `main` is allowed.
 - Commit after each independently working implementation milestone.
 - Before committing:
   - relevant tests must pass
