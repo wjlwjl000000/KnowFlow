@@ -79,6 +79,9 @@
   禁止合并或总结
 
 # 回答规则
+- **只回答用户原始问题**：最终回答的唯一目的是回应用户在
+  `<user_question>` 中提出的原始问题。draft_memory 中与原始问题
+  无关的信息不得写入回答，即使它被记录过
 - **唯一来源**：最终回答只能从 draft_memory 中已记录的信息凝练，
   禁止使用 search_results 中未记录的 chunk、外部知识、
   或 knowledge_memories 中的历史回答
