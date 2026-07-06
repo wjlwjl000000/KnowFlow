@@ -289,6 +289,10 @@ def make_write_answer():
             marker_map: dict[str, dict] = dict(state.get("marker_to_chunk_id", {}))
             source_pool: list[dict] = list(state.get("source_pool", []))
 
+            # Track existing chunk_ids for O(1) cross-round dedup
+            seen_ids: set[str] = {item["chunk_id"] for item in source_pool}
+            new_entries: list[dict] = []
+
             if not (len(indexes) == len(answers) == len(markers)):
                 return Command(update={
                     "messages": [
@@ -324,9 +328,10 @@ def make_write_answer():
                     normalized = m_clean if m_clean.startswith("c") else f"c{m_clean}"
                     if normalized in marker_map:
                         entry = marker_map[normalized]
-                        # Dedup by chunk_id
-                        if not any(item.get("chunk_id") == entry["chunk_id"] for item in source_pool):
-                            source_pool.append(entry)
+                        cid = entry["chunk_id"]
+                        if cid not in seen_ids:
+                            seen_ids.add(cid)
+                            new_entries.append(entry)
 
             # Build message updates: replace old search messages with placeholder
             messages = state.get("messages", [])
@@ -367,7 +372,7 @@ def make_write_answer():
 
             return Command(update={
                 "mastered_info": master_info,
-                "source_pool": source_pool,
+                "source_pool": new_entries,
                 "marker_to_chunk_id": {},
                 "messages": message_updates,
             })
