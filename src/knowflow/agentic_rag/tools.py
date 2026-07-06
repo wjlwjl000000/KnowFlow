@@ -275,6 +275,7 @@ def make_write_answer():
         - markers: 各子问题引用的 chunk marker 列表，
           如 [["[c0]", "[c1]"], ["[c3]"]]
           每个 marker 来自 search_knowledge_base 返回的 <chunk marker="...">
+          ⚠️ 必须引用检索结果中所有支撑该答案的 chunk，不得遗漏任何一个相关 marker
 
         注意：runtime 参数由系统自动注入，调用时无需也不应传入。
         """
