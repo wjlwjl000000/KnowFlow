@@ -59,7 +59,7 @@ evaluation:
 agentic_rag:
   enabled: true
   max_rounds: 3
-  top_n: 3
+  top_n: 8
   model:
     provider: deepseek
     model: deepseek-v4-flash
