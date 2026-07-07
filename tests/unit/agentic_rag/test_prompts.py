@@ -41,6 +41,21 @@ class TestLoadStaticPrompt:
         assert "简单事实 slot 写 180-300 字" in prompt
         assert 'question="上海出差住宿标准是多少？"' in prompt
         assert "<final_answer>" in prompt
+        assert "Tool Contract" not in prompt
+        assert "Do not answer final from raw `<search_results>`" in prompt
+        assert "upsert_answer_slots" in prompt
+        assert "write_slot_answers" in prompt
+        assert "read_slot_memory(status)" in prompt
+        assert "read_slot_memory(final)" in prompt
+        assert "收到 `<exit_prompt>` 后" in prompt
+        assert "不得再 search" in prompt
+        assert "未完成 required slots 进入 `<unanswerable>`" in prompt
+        assert "`answered` 必须包含 marker" in prompt
+        assert "`unanswerable` 要说明证据缺口" in prompt
+        assert "流程、例外或约束 slot 写 180-450 字" in prompt
+        assert "保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款" in prompt
+        assert "保持 Slot Planning Rules 通用" in prompt
+        assert "不要扩展到突然离职、交接、权限回收、IT 账号处理" in prompt
 
 
 class TestExitPrompt:
@@ -52,6 +67,11 @@ class TestExitPrompt:
         assert "不得再调用 search_knowledge_base" in exit_prompt
         assert "read_slot_memory" in exit_prompt
         assert "final slot memory" in exit_prompt
+        assert "不得新增 answer slots" in exit_prompt
+        assert "不得调用 write_slot_answers 扩展新证据" in exit_prompt
+        assert "不得从 raw search results 生成 final answer" in exit_prompt
+        assert "只允许调用 read_slot_memory(mode=\"final\")" in exit_prompt
+        assert "未完成的 required slots 必须写入 <unanswerable>" in exit_prompt
 
 
 class TestBM25RewritePrompt:
@@ -63,6 +83,8 @@ class TestBM25RewritePrompt:
 
         assert "输入：我是 L3 级客户成功经理" in prompt
         assert "输出：L3 客户成功经理 上海 出差 住宿标准" in prompt
+        assert "输入：住宿超标时如果是客户指定地点怎么办？" in prompt
+        assert "输出：住宿超标 客户指定地点 报销 审批" in prompt
         assert "输入：未请假且连续 4 小时无法联系" in prompt
 
 
