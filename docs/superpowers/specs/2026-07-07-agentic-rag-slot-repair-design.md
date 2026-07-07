@@ -154,7 +154,7 @@ status: pending
 - 直接作为现有检索链路的自然语言输入。
 
 因此 `slot_question` 必须是完整、具体、可检索的自然语言问题，而不是抽象标签或关键词串。
-它应保留用户原词和关键约束，例如城市、职级、时间、金额、审批关系、异常条件。
+它应保留用户原词和会改变答案的限定条件，例如角色、对象范围、时间、阈值、例外条件或审批关系。
 
 ### 5.2 新增槽位规划工具
 
@@ -264,7 +264,7 @@ def upsert_answer_slots(
 规则：
 
 - 用户显式问到的条件必须建 required slot。
-- 用户身份、地点、职级、金额、时间、审批关系等约束如果会影响答案，也必须建 required slot。
+- 用户给出的限定条件如果会影响答案，也必须进入 required slot 或对应 slot question。
 - optional slot 只用于解释性补充，不得阻塞 final。
 
 `slot_question` 的检索语义：
@@ -324,15 +324,15 @@ def search_knowledge_base(
 - write 时仍由模型判断证据是否真实支撑答案。
 - 工具层可用它拒绝明显错配，例如 marker 完全不在当前 slot 的候选列表中。
 
-首轮默认不检索用户原始问题。只检索已规划的 required slots。
+检索只针对已规划的 slots，系统不提供第二种检索入口。
 
-如果 slot 规划失败、用户问题无法安全拆解，或 debug 需要保留原始问题作为兜底检索，
-才创建 optional slot `global_context`。严格 marker 校验允许两类证据写入某个 required slot：
+如果用户问题无法拆解，必须创建一个 required slot，并让该 slot 的 `slot_question`
+等于用户原问题或忠实改写后的完整问题。它仍然通过 `search_knowledge_base(slot_ids)`
+检索，不是额外通道。
+
+严格 marker 校验只允许 marker 的 `candidate_slots` 包含目标 `slot_id` 的证据写入该 slot：
 
 - marker 的 `candidate_slots` 包含目标 `slot_id`。
-- marker 的 `candidate_slots` 包含 `global_context`，且模型在 slot memory card 中只提取与目标 slot 直接相关的事实。
-
-`global_context` 不是默认路径，不能作为 final answer 的独立回答槽位，也不能绕过 required slot 的覆盖检查。
 
 内部 marker map 扩展为：
 
@@ -487,7 +487,6 @@ markers = ["c4", "c5"]
 # Write Slot Memory Rules
 # Read Memory And Final Rules
 # XML Tags
-# Tool Calling Rules
 # Few-shot Examples
 # Final Answer Format
 ```
@@ -496,13 +495,12 @@ markers = ["c4", "c5"]
 
 - `Role`：说明 agent 是企业知识库证据研究助手，不是操作执行者。
 - `Hard Boundaries`：只能基于写入 slot memory 的证据回答；不得使用 raw search result 中未写入的信息生成 final。
-- `Workflow State Machine`：强制 tool 顺序，禁止跳步。
+- `Workflow State Machine`：强制 tool 顺序，说明正常终止和 `exit_prompt` 终止。
 - `Slot Planning Rules`：定义 required/optional slot，说明如何从用户问题提取显式约束。
-- `Search Rules`：只检索 required pending slots；默认不检索原始问题。
+- `Search Rules`：只检索 required pending slots；检索入口只有 slot。
 - `Write Slot Memory Rules`：定义 slot memory card 的信息密度、引用 marker、无法回答写法。
 - `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`。
 - `XML Tags`：定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>`。
-- `Tool Calling Rules`：列出 agent-facing args；强调不得传 `runtime`。
 - `Few-shot Examples`：用项目内案例演示正确和错误拆分。
 - `Final Answer Format`：保持 `<answerable>` / `<unanswerable>` 输出格式。
 
@@ -521,27 +519,34 @@ Prompt 中必须明确以下状态机：
 8. 只基于 final slot memory 生成最终 XML 回答
 ```
 
+特殊终止：
+
+- 如果上下文中出现 `exit_prompt`，agent 必须立即结束研究循环。
+- 出现 `exit_prompt` 后禁止继续调用 `search_knowledge_base`。
+- 出现 `exit_prompt` 后不得新增 slot，也不得再根据 raw search result 扩写答案。
+- 如果当前上下文没有 final slot memory，只允许调用 `read_slot_memory("final")` 读取最终槽位记忆。
+- 最终回答必须基于 final slot memory；未完成的 required slot 只能按证据不足处理。
+
 禁止规则：
 
 - 禁止未调用 `upsert_answer_slots` 就检索。
 - 禁止未调用 `write_slot_answers` 就 final。
-- 禁止 required slot 仍 pending 时 final。
+- 正常路径下，禁止 required slot 仍 pending 时 final；`exit_prompt` 特殊终止时，pending slot 只能按证据不足处理。
 - 禁止直接从 `<search_results>` 生成 final。
-- 禁止把 optional/global_context 当作 required slot 覆盖完成的替代品。
+- 禁止把 optional slot 当作 required slot 覆盖完成的替代品。
 
 #### 5.7.3 Slot Planning Rules
 
-Prompt 应要求 agent 先识别用户问题中的显式约束：
+Prompt 应要求 agent 先识别用户问题中的“回答义务”和“答案限定条件”：
 
-- 身份与职级：如 L3、团队负责人、客户成功经理。
-- 地点与城市等级：如上海、一线城市。
-- 时间与数量：如 3 天、连续 4 小时、24 小时内。
-- 审批关系：本人审批、部门负责人、直属主管、HR。
-- 风险边界：高风险工具、数据导出、绕过审批。
-- 异常条件：未请假、无法联系、远程办公、网络故障。
+- 回答义务：用户显式要求回答的事实、规则、流程、例外、限制或判断。
+- 答案限定条件：会改变答案适用范围的角色、对象、场景、时间、阈值、金额、地点、系统状态或审批关系。
+- 交叉约束：需要跨文档或跨规则合并后才能回答的条件，应拆成独立 required slot。
+- 相邻主题：只是语义相关、但用户没有问且不会改变答案的内容，不得规划成 required slot。
 
-每个会影响答案的约束都必须进入某个 required slot。slot question 必须是自然语言问题，
-不是关键词或标签。
+每个 required slot 必须对应一个可独立验证的回答义务。slot question 必须是自然语言问题，
+不是关键词、标签或手工分词结果。无法可靠拆解时，创建一个 required slot，slot question
+使用用户原问题或忠实改写后的完整问题。
 
 #### 5.7.4 Search Rules
 
@@ -549,8 +554,9 @@ Prompt 应明确：
 
 - `search_knowledge_base` 只接收 `slot_ids`。
 - tool 会从 state 读取 `slot_question` 检索。
-- 首轮默认只检索 required slots。
-- 原始问题检索不是默认路径；只有 slot 规划失败、无法安全拆解或 debug 时才用 optional `global_context`。
+- 只检索 required pending slots。
+- 检索入口只有 slot。
+- 无法拆解时，原问题只能作为一个 required slot 的 `slot_question` 参与检索。
 - 检索返回的 `candidate_slots` 只表示召回关系，不表示事实支持。
 
 #### 5.7.5 Write Slot Memory Rules
@@ -605,23 +611,6 @@ few-shot 示例必须覆盖：
 - sudden_departure_handover: 员工突然离职或失联时如何回收权限？
 原因：这是相邻流程，不是该问题的直接诉求。
 ```
-
-#### 5.7.7 Tool Contract In Prompt
-
-Prompt 中必须明确列出 agent-facing tool 调用形式：
-
-```python
-upsert_answer_slots(slot_ids, slot_questions, required)
-search_knowledge_base(slot_ids)
-write_slot_answers(slot_ids, statuses, answers, markers)
-read_slot_memory(mode)
-```
-
-同时说明：
-
-- agent 永远不要传 `runtime`。
-- `runtime` 由系统自动注入。
-- tool docstring 是参数契约，以 docstring 为准。
 
 ### 5.8 Agentic system prompt XML 标签说明
 
@@ -743,10 +732,10 @@ Final answer
 
 关键收敛规则：
 
-- 未规划 slot，不得检索。
-- 未完成 required slots，不得 final。
-- 首轮默认不检索原始问题；只检索 required slots 的 slot questions。
-- 原始问题检索仅作为兜底或 debug 路径，通过 optional `global_context` 显式建模。
+- 未规划 slot，不得检索；检索单位永远是 slot。
+- 正常路径下，未完成 required slots 不得 final。
+- 检索入口只有 slot；无法拆解时，将原问题建成一个 required slot。
+- 出现 `exit_prompt` 后禁止继续检索，直接读取或使用 final slot memory 生成最终回答。
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
 
@@ -758,7 +747,6 @@ Final answer
 
 - required slots <= 3：每个 slot top 2，全局最多 8 个 chunk。
 - required slots > 3：先检索最关键的 3 个 required slots；读取 status 后再检索剩余 pending slots。
-- optional `global_context` 不默认启用；仅在 slot 规划失败、问题无法安全拆解或 debug 时使用，top 2。
 - 单次 search result 全局 chunk 上限：8-10。
 - write 后清理 raw search results。
 - slot memory card 承担压缩后的长期上下文职责。
@@ -903,9 +891,11 @@ role_self_approval_constraint
 10. 每个 tool docstring 明确 agent-facing args、runtime 注入、state 副作用、返回格式、失败处理和禁止事项。
 11. `candidate_slots` 使用 `<slot id="..." question="..." />` 属性式格式，不使用嵌套 `<slot_question>` 子标签。
 12. `configs/prompts/agentic_system.md` 明确定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>` 的语义。
-13. Agentic system prompt 包含指定顶层结构：Role、Hard Boundaries、Workflow State Machine、Slot Planning Rules、Search Rules、Write Slot Memory Rules、Read Memory And Final Rules、XML Tags、Tool Calling Rules、Few-shot Examples、Final Answer Format。
+13. Agentic system prompt 包含指定顶层结构：Role、Hard Boundaries、Workflow State Machine、Slot Planning Rules、Search Rules、Write Slot Memory Rules、Read Memory And Final Rules、XML Tags、Few-shot Examples、Final Answer Format。
 14. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除和 required slot 未完成不得 final。
 15. Agentic system prompt 明确 simple fact slot 写入尺度为 180-300 字。
+16. Agentic system prompt 明确 `exit_prompt` 终止规则：禁止继续 search，只能基于 final slot memory 回答。
+17. 文档明确检索入口只有 slot；无法拆解的问题必须建成一个 required slot。
 
 集成测试：
 
