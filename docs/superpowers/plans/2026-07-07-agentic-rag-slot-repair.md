@@ -234,10 +234,8 @@ Update the import block in `tests/unit/agentic_rag/test_tools.py`:
 from knowflow.agentic_rag.tools import (
     _assign_markers,
     _build_search_results_xml,
-    make_read_slot_memory,
     make_search_knowledge_base,
     make_upsert_answer_slots,
-    make_write_slot_answers,
 )
 ```
 
@@ -317,18 +315,6 @@ _SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
     return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
-
-
-def _bump_rejection(state: dict, key: str) -> dict[str, int]:
-    current = {
-        "invalid_args": 0,
-        "unknown_slot": 0,
-        "unknown_marker": 0,
-        "candidate_slot_mismatch": 0,
-    }
-    current.update(state.get("write_rejections", {}) or {})
-    current[key] = current.get(key, 0) + 1
-    return current
 
 
 def make_upsert_answer_slots():
@@ -432,8 +418,8 @@ Replace or add search XML tests in `tests/unit/agentic_rag/test_tools.py`:
 class TestBuildSearchResultsXML:
     def test_builds_xml_with_candidate_slots(self) -> None:
         slot_ids = ["lodging_standard_shanghai"]
-        slot_questions = ["上海出差住宿标准是多少？"]
-        results = [[_make_candidate_node("a1b2c3d4", "住宿500元/晚", 0.92)]]
+        slot_questions = ["上海 <一线> & 出差住宿标准是多少？"]
+        results = [[_make_candidate_node("a1b2c3d4", "住宿 <500> 元/晚 & 需票据", 0.92)]]
         marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
@@ -445,7 +431,9 @@ class TestBuildSearchResultsXML:
         )
 
         assert "<candidate_slots>" in xml
-        assert '<slot id="lodging_standard_shanghai" question="上海出差住宿标准是多少？" />' in xml
+        assert 'id="lodging_standard_shanghai"' in xml
+        assert "上海 &lt;一线&gt; &amp; 出差住宿标准是多少？" in xml
+        assert "住宿 &lt;500&gt; 元/晚 &amp; 需票据" in xml
         assert 'marker="c0"' in xml
         assert marker_map["c0"]["candidate_slots"] == ["lodging_standard_shanghai"]
 
@@ -513,9 +501,12 @@ Expected: failures because `_build_search_results_xml` and `search_knowledge_bas
 
 - [ ] **Step 3: Update XML builder and search tool**
 
-Change `_build_search_results_xml` signature and body to use slots:
+Change `_build_search_results_xml` signature and body to use slots and XML escaping:
 
 ```python
+from xml.sax.saxutils import escape, quoteattr
+
+
 def _build_search_results_xml(
     slot_ids: list[str],
     slot_questions: list[str],
@@ -545,23 +536,26 @@ def _build_search_results_xml(
             "candidate_slots": sorted(candidate_slots),
         }
         parts.append(
-            f'  <chunk marker="{marker}" '
-            f'doc_id="{doc_id}" '
-            f'title="{node.metadata.title}" '
-            f'score="{node.score:.2f}">'
+            f"  <chunk marker={quoteattr(marker)} "
+            f"doc_id={quoteattr(doc_id)} "
+            f"title={quoteattr(node.metadata.title)} "
+            f"score={quoteattr(f'{node.score:.2f}')}>"
         )
         parts.append("    <candidate_slots>")
         for candidate_slot_id in sorted(candidate_slots):
             question = candidate_slots[candidate_slot_id]
-            parts.append(f'      <slot id="{candidate_slot_id}" question="{question}" />')
+            parts.append(
+                f"      <slot id={quoteattr(candidate_slot_id)} "
+                f"question={quoteattr(question)} />"
+            )
         parts.append("    </candidate_slots>")
-        parts.append(f"    {node.content}")
+        parts.append(f"    {escape(node.content)}")
         parts.append("  </chunk>")
 
     if duplicates:
         parts.append("  <duplicates_skipped>")
         for item in duplicates:
-            parts.append(f"    <slot>{item}</slot>")
+            parts.append(f"    <slot>{escape(item)}</slot>")
         parts.append("  </duplicates_skipped>")
 
     parts.append("</search_results>")
@@ -629,7 +623,17 @@ async def search_knowledge_base(
 
 - [ ] **Step 4: Remove index-query assertions from old search tests**
 
-Edit old tests that assert `sub_queries`, `mastered_info`, `index="0"`, `query=`, or `[c0]`. Replace them with slot assertions from Step 1. Keep edge tests for empty results and retrieval failure, but pass `slot_ids` and state `answer_slots`.
+Edit old tests that assert `sub_queries`, `mastered_info`, `index="0"`, `query=`, or `[c0]`. Replace them with slot assertions from Step 1.
+
+Specific rewrites:
+
+- `test_adds_sub_queries_and_placeholders` becomes `test_searches_existing_slot_questions`.
+- `test_skips_duplicate_sub_queries` is removed; slot dedup is not part of this repair.
+- `test_empty_sub_queries_list` becomes `test_empty_slot_ids_list_returns_empty_search_results`.
+- `test_remaining_searches_decremented` passes a real `answer_slots` dict and asserts only `remaining_searches`.
+- `test_all_duplicates_returns_valid_xml` is removed unless the new slot search still implements duplicate slot suppression.
+- `test_retrieval_zero_results` passes a known `slot_id` and asserts `<chunks_retrieved>0</chunks_retrieved>`.
+- `test_retrieval_failure_returns_error_xml` passes a known `slot_id` and asserts `<error>检索失败`.
 
 - [ ] **Step 5: Run tool search tests**
 
@@ -661,7 +665,20 @@ conda run --no-capture-output -n langchain git commit -m "Use slots for Agentic 
 
 - [ ] **Step 1: Write failing tests for slot write**
 
-Add tests to `tests/unit/agentic_rag/test_tools.py`:
+First update the import block in `tests/unit/agentic_rag/test_tools.py` to add the Task 4 tools:
+
+```python
+from knowflow.agentic_rag.tools import (
+    _assign_markers,
+    _build_search_results_xml,
+    make_read_slot_memory,
+    make_search_knowledge_base,
+    make_upsert_answer_slots,
+    make_write_slot_answers,
+)
+```
+
+Then add tests to `tests/unit/agentic_rag/test_tools.py`:
 
 ```python
 class TestWriteSlotAnswers:
@@ -845,31 +862,34 @@ Expected: import failures for `make_write_slot_answers` and `make_read_slot_memo
 In `src/knowflow/agentic_rag/prompts.py`, add:
 
 ```python
+from xml.sax.saxutils import escape, quoteattr
+
+
 def format_slot_memory_xml(answer_slots: dict[str, dict], mode: str) -> str:
     """Format answer slot memory for status, full, or final reads."""
     slots = list(answer_slots.values())
-    lines = [f'<slot_memory mode="{mode}">']
+    lines = [f"<slot_memory mode={quoteattr(mode)}>"]
     for slot in slots:
         if mode == "status":
             lines.append(
-                f'  <slot id="{slot["slot_id"]}" '
-                f'required="{str(slot["required"]).lower()}" '
-                f'status="{slot["status"]}" '
-                f'sources="{len(slot.get("sources", []))}" />'
+                f"  <slot id={quoteattr(slot['slot_id'])} "
+                f"required={quoteattr(str(slot['required']).lower())} "
+                f"status={quoteattr(slot['status'])} "
+                f"sources={quoteattr(str(len(slot.get('sources', []))))} />"
             )
         else:
             if mode == "final" and not slot.get("required", True):
                 continue
             lines.append(
-                f'  <slot id="{slot["slot_id"]}" '
-                f'required="{str(slot["required"]).lower()}" '
-                f'status="{slot["status"]}">'
+                f"  <slot id={quoteattr(slot['slot_id'])} "
+                f"required={quoteattr(str(slot['required']).lower())} "
+                f"status={quoteattr(slot['status'])}>"
             )
-            lines.append(f'    <question>{slot["slot_question"]}</question>')
-            lines.append(f'    <answer>{slot.get("answer", "")}</answer>')
+            lines.append(f"    <question>{escape(slot['slot_question'])}</question>")
+            lines.append(f"    <answer>{escape(slot.get('answer', ''))}</answer>")
             lines.append("    <markers>")
             for marker in slot.get("markers", []):
-                lines.append(f"      <marker>{marker}</marker>")
+                lines.append(f"      <marker>{escape(marker)}</marker>")
             lines.append("    </markers>")
             lines.append("  </slot>")
     lines.append("</slot_memory>")
@@ -882,6 +902,10 @@ In `src/knowflow/agentic_rag/tools.py`, import `format_slot_memory_xml` and add:
 
 ```python
 from knowflow.agentic_rag.prompts import format_slot_memory_xml
+
+
+def _rejection_delta(key: str) -> dict[str, int]:
+    return {key: 1}
 
 
 def make_write_slot_answers():
@@ -898,7 +922,7 @@ def make_write_slot_answers():
         state = runtime.state
         if not (len(slot_ids) == len(statuses) == len(answers) == len(markers)):
             return Command(update={
-                "write_rejections": _bump_rejection(state, "invalid_args"),
+                "write_rejections": _rejection_delta("invalid_args"),
                 "messages": _tool_message("错误: slot_ids、statuses、answers、markers 长度不一致。", runtime),
             })
 
@@ -912,17 +936,17 @@ def make_write_slot_answers():
         for slot_id, status, answer, marker_list in zip(slot_ids, statuses, answers, markers):
             if slot_id not in slots:
                 return Command(update={
-                    "write_rejections": _bump_rejection(state, "unknown_slot"),
+                    "write_rejections": _rejection_delta("unknown_slot"),
                     "messages": _tool_message(f"错误: 未知 slot_id={slot_id}。", runtime),
                 })
             if status not in {"answered", "unanswerable"}:
                 return Command(update={
-                    "write_rejections": _bump_rejection(state, "invalid_args"),
+                    "write_rejections": _rejection_delta("invalid_args"),
                     "messages": _tool_message(f"错误: 非法 status={status}。", runtime),
                 })
             if status == "answered" and not marker_list:
                 return Command(update={
-                    "write_rejections": _bump_rejection(state, "invalid_args"),
+                    "write_rejections": _rejection_delta("invalid_args"),
                     "messages": _tool_message("错误: answered 状态必须提供至少一个 marker。", runtime),
                 })
 
@@ -933,14 +957,14 @@ def make_write_slot_answers():
                 clean = clean if clean.startswith("c") else f"c{clean}"
                 if clean not in marker_map:
                     return Command(update={
-                        "write_rejections": _bump_rejection(state, "unknown_marker"),
+                        "write_rejections": _rejection_delta("unknown_marker"),
                         "messages": _tool_message(f"错误: 未知 marker={marker}。", runtime),
                     })
                 entry = marker_map[clean]
                 candidates = entry.get("candidate_slots", [])
                 if slot_id not in candidates:
                     return Command(update={
-                        "write_rejections": _bump_rejection(state, "candidate_slot_mismatch"),
+                        "write_rejections": _rejection_delta("candidate_slot_mismatch"),
                         "messages": _tool_message(f"错误: marker={clean} 与 slot_id={slot_id} 不匹配。", runtime),
                     })
                 clean_markers.append(clean)
@@ -1002,7 +1026,22 @@ def make_read_slot_memory():
 
 - [ ] **Step 6: Update old write tests**
 
-Replace `TestWriteAnswer` and `TestWriteAnswerEdgeCases` references to `make_write_answer`, `indexes`, `mastered_info`, and draft memory with `make_write_slot_answers`, `slot_ids`, `statuses`, and slot memory assertions. Keep tests for deduplicated `source_pool`, length mismatch, and search ToolMessage clearing using the new return message.
+Replace `TestWriteAnswer` and `TestWriteAnswerEdgeCases` references to `make_write_answer`, `indexes`, `mastered_info`, and draft memory with `make_write_slot_answers`, `slot_ids`, `statuses`, and slot memory assertions.
+
+Delete or rewrite assertions that require:
+
+- `mastered_info` updates.
+- numeric `indexes`.
+- `<draft_memory>` in a write ToolMessage.
+- missing marker tolerance.
+
+Keep equivalent coverage for:
+
+- deduplicated `source_pool`.
+- length mismatch rejection.
+- unknown marker rejection.
+- search ToolMessage clearing.
+- short write confirmation without full slot memory content.
 
 - [ ] **Step 7: Run prompt and tool tests**
 
@@ -1037,6 +1076,8 @@ conda run --no-capture-output -n langchain git commit -m "Add Agentic RAG slot m
 Update `tests/unit/agentic_rag/test_prompts.py`:
 
 ```python
+from pathlib import Path
+
 from knowflow.agentic_rag.prompts import (
     format_slot_memory_xml,
     get_exit_prompt,
@@ -1593,47 +1634,179 @@ conda run --no-capture-output -n langchain git commit -m "Clarify Agentic RAG ev
 
 - [ ] **Step 1: Add integration tests for the two known failures**
 
-Append to `tests/integration/test_agentic_rag.py`:
+Append these imports and helpers to `tests/integration/test_agentic_rag.py` if they are not already present:
 
 ```python
-def test_slot_regression_continuous_four_hours_scope() -> None:
-    answer_slots = {
-        "attendance_exception_definition": {
-            "slot_id": "attendance_exception_definition",
-            "slot_question": "连续 4 小时无法联系如何认定为考勤异常？",
-            "required": True,
-            "status": "answered",
-            "answer": "员工未请假且连续 4 小时无法联系，会被标记为考勤异常。",
-            "markers": ["c0"],
-            "sources": [{"chunk_id": "doc_attendance", "content": "未请假且连续 4 小时无法联系", "title": "考勤制度"}],
-        },
-        "attendance_employee_followup": {
-            "slot_id": "attendance_employee_followup",
-            "slot_question": "员工应何时补交说明？",
-            "required": True,
-            "status": "answered",
-            "answer": "员工应当日说明原因，并在 24 小时内补交请假或异常说明。",
-            "markers": ["c1"],
-            "sources": [{"chunk_id": "doc_attendance", "content": "24 小时内补交请假或异常说明", "title": "考勤制度"}],
-        },
+import asyncio
+from datetime import date
+from unittest.mock import AsyncMock, MagicMock
+
+from knowflow.agentic_rag.tools import (
+    make_read_slot_memory,
+    make_search_knowledge_base,
+    make_upsert_answer_slots,
+    make_write_slot_answers,
+)
+from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
+
+
+def _tool_runtime(state: dict):
+    runtime = MagicMock()
+    runtime.state = state
+    runtime.tool_call_id = "integration_tool_call"
+    return runtime
+
+
+def _candidate(doc_id: str, title: str, content: str, score: float = 0.9) -> CandidateNode:
+    return CandidateNode(
+        content=content,
+        score=score,
+        metadata=NodeMetadata(
+            doc_id=doc_id,
+            title=title,
+            source_path=f"/docs/{doc_id}.md",
+            status="active",
+            doc_type="policy",
+            version="v1",
+            updated_at=date(2026, 1, 1),
+            header_path="",
+        ),
+    )
+```
+
+Append these regression tests:
+
+```python
+def test_slot_tool_flow_four_hours_writes_only_relevant_attendance_evidence() -> None:
+    state = {
+        "answer_slots": {},
+        "source_pool": [],
+        "marker_to_chunk_id": {},
+        "remaining_searches": 2,
+        "next_marker_index": 0,
+        "write_rejections": {},
     }
+    runtime = _tool_runtime(state)
+    upsert = make_upsert_answer_slots()
+    retrieval_service = MagicMock()
+    retrieval_service.retrieve_async = AsyncMock(
+        return_value=[
+            _candidate("attendance", "考勤制度", "未请假且连续 4 小时无法联系会被标记为考勤异常。"),
+            _candidate("handover", "离职流程", "员工突然离职或失联时，主管应联系 HR 和 IT 并回收权限。"),
+        ]
+    )
+    search = make_search_knowledge_base(
+        retrieval_service=retrieval_service,
+        dedup_llm=MagicMock(),
+        retriever_config=MagicMock(),
+        top_n=2,
+    )
+    write = make_write_slot_answers()
+    read = make_read_slot_memory()
 
-    assert "sudden_departure_handover" not in answer_slots
-    final_text = "\n".join(slot["answer"] for slot in answer_slots.values())
-    assert "HR 和 IT 服务部" not in final_text
-    assert "权限回收" not in final_text
+    planned = upsert(
+        slot_ids=["attendance_exception_definition"],
+        slot_questions=["连续 4 小时无法联系如何认定为考勤异常？"],
+        required=[True],
+        runtime=runtime,
+    )
+    state["answer_slots"].update(planned.update["answer_slots"])
+
+    searched = asyncio.run(search(slot_ids=["attendance_exception_definition"], runtime=runtime))
+    state["marker_to_chunk_id"] = searched.update["marker_to_chunk_id"]
+    state["next_marker_index"] = searched.update["next_marker_index"]
+
+    written = write(
+        slot_ids=["attendance_exception_definition"],
+        statuses=["answered"],
+        answers=["员工未请假且连续 4 小时无法联系，会被标记为考勤异常。"],
+        markers=[["c0"]],
+        runtime=runtime,
+    )
+    state["answer_slots"].update(written.update["answer_slots"])
+    state["source_pool"].extend(written.update["source_pool"])
+    state["marker_to_chunk_id"] = written.update["marker_to_chunk_id"]
+
+    final_memory = read(mode="final", runtime=runtime).update["messages"][0].content
+    assert "连续 4 小时无法联系" in final_memory
+    assert "HR 和 IT 服务部" not in final_memory
+    assert "权限回收" not in final_memory
 
 
-def test_slot_regression_l3_shanghai_lodging_requires_self_approval_slot() -> None:
-    planned_slot_ids = {
-        "lodging_standard_shanghai",
-        "overlimit_policy",
-        "role_self_approval_constraint",
+def test_slot_tool_flow_l3_shanghai_lodging_covers_self_approval_slot() -> None:
+    state = {
+        "answer_slots": {},
+        "source_pool": [],
+        "marker_to_chunk_id": {},
+        "remaining_searches": 2,
+        "next_marker_index": 0,
+        "write_rejections": {},
     }
+    runtime = _tool_runtime(state)
+    upsert = make_upsert_answer_slots()
+    retrieval_service = MagicMock()
+    retrieval_service.retrieve_async = AsyncMock(side_effect=[
+        [_candidate("travel", "差旅制度", "上海属于一线城市，住宿标准为 500 元/晚。")],
+        [_candidate("travel", "差旅制度", "住宿超标原则上个人承担；客户指定地点等例外需部门负责人审批。")],
+        [_candidate("roles", "员工手册", "L3-L4 可审批团队内低风险流程，但不可审批本人申请。")],
+    ])
+    search = make_search_knowledge_base(
+        retrieval_service=retrieval_service,
+        dedup_llm=MagicMock(),
+        retriever_config=MagicMock(),
+        top_n=1,
+    )
+    write = make_write_slot_answers()
+    read = make_read_slot_memory()
 
-    assert "lodging_standard_shanghai" in planned_slot_ids
-    assert "overlimit_policy" in planned_slot_ids
-    assert "role_self_approval_constraint" in planned_slot_ids
+    planned = upsert(
+        slot_ids=[
+            "lodging_standard_shanghai",
+            "overlimit_policy",
+            "role_self_approval_constraint",
+        ],
+        slot_questions=[
+            "上海出差住宿标准是多少？",
+            "住宿超标时如何处理？",
+            "L3 员工是否能审批本人超标申请？",
+        ],
+        required=[True, True, True],
+        runtime=runtime,
+    )
+    state["answer_slots"].update(planned.update["answer_slots"])
+
+    searched = asyncio.run(search(
+        slot_ids=[
+            "lodging_standard_shanghai",
+            "overlimit_policy",
+            "role_self_approval_constraint",
+        ],
+        runtime=runtime,
+    ))
+    state["marker_to_chunk_id"] = searched.update["marker_to_chunk_id"]
+    state["next_marker_index"] = searched.update["next_marker_index"]
+
+    written = write(
+        slot_ids=[
+            "lodging_standard_shanghai",
+            "overlimit_policy",
+            "role_self_approval_constraint",
+        ],
+        statuses=["answered", "answered", "answered"],
+        answers=[
+            "上海属于一线城市，住宿标准为 500 元/晚。",
+            "住宿超标原则上个人承担；客户指定地点等例外需部门负责人审批。",
+            "L3-L4 可审批团队内低风险流程，但不可审批本人申请。",
+        ],
+        markers=[["c0"], ["c1"], ["c2"]],
+        runtime=runtime,
+    )
+    state["answer_slots"].update(written.update["answer_slots"])
+
+    final_memory = read(mode="final", runtime=runtime).update["messages"][0].content
+    assert "500 元/晚" in final_memory
+    assert "部门负责人审批" in final_memory
+    assert "不可审批本人申请" in final_memory
 ```
 
 - [ ] **Step 2: Add integration test for service early final guard**
