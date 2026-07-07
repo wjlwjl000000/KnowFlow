@@ -216,6 +216,8 @@ def make_search_knowledge_base(
             print(f"[search_knowledge_base] retrieval failed: {e}")
             return Command(update={
                 "remaining_searches": new_remaining,
+                "marker_to_chunk_id": {},
+                "next_marker_index": start_offset,
                 "messages": _tool_message(
                     (
                         "<search_results>\n"

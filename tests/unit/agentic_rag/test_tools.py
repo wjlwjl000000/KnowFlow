@@ -374,6 +374,8 @@ class TestSearchKnowledgeBase:
         assert "<error>" in msgs[0].content
         assert "connection refused" in msgs[0].content
         assert result.update["remaining_searches"] == 2
+        assert result.update["marker_to_chunk_id"] == {}
+        assert result.update["next_marker_index"] == 0
 
 
 class TestWriteAnswer:
