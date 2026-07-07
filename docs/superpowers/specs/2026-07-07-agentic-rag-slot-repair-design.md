@@ -27,7 +27,7 @@ Owner: KnowFlow
 3. 沿用当前扁平 XML 检索结果与 chunk 全局去重设计，避免重复 chunk 增加上下文。
 4. 保留 batch write，但 write 不再返回完整草稿记忆，改为按需读取。
 5. 明确 slot memory card 的写入尺度，避免清空 search result 后丢失必要事实。
-6. 新增 trace 字段和评估指标，将“没召回”“召回后乱写”“提前终止”区分开。
+6. 不新增本期评估指标；先保证现有评估指标超过 Runtime RAG 基线，同时保留最小运行监控字段用于排障。
 
 非目标：
 
@@ -770,7 +770,7 @@ Agent 返回后，`AgenticRAGService.ask()` 检查：
 
 这不是理想最终状态，但可以防止“带着缺失槽位给出看似完整答案”。
 
-## 9. Evaluation 与 Trace
+## 9. Evaluation 与最小运行监控
 
 ### 9.1 修正评估适配
 
@@ -781,24 +781,48 @@ Agent 返回后，`AgenticRAGService.ask()` 检查：
 - `AgenticTaskOutput.answer` 应包含 `answerable` 和非空 `unanswerable`。
 - `sources` 继续来自写入过的 slot sources。
 - 保留 `cache_hit_rate`。
+- 本期不新增评估指标作为验收门槛。
 
-### 9.2 新增 trace 字段
+验收目标先聚焦现有指标：
 
-每次 agentic run 输出：
+- `factual_correctness`
+- `faithfulness`
+- `non_llm_context_recall`
+- `cache_hit_rate`
+
+评估时使用同一数据集对比 Runtime RAG 基线和修复前 Agentic RAG。首要目标是让
+Agentic RAG 在现有可比指标上稳定高于 Runtime RAG 基线；若某个指标没有 Runtime RAG
+对应字段，则至少不得低于修复前 Agentic RAG。`cache_hit_rate` 作为现有指标保留，
+但不能替代回答质量验收。
+
+### 9.2 必须保留的运行监控字段
+
+每次 agentic run 只保留排障必需字段，不扩展成新的评估体系：
 
 ```text
-planned_slots
-slot_questions
-slot_status_before_final
-invalid_write_attempts
-unknown_slot_write_attempts
-unknown_marker_write_attempts
-early_final_count
+answer_slots: [{slot_id, slot_question, required, status, source_count}]
 final_memory_read
-candidate_slot_mismatch_count
+write_rejections: {
+  invalid_args,
+  unknown_slot,
+  unknown_marker,
+  candidate_slot_mismatch
+}
+early_final_blocked
+cache_hit_rate
 ```
 
-### 9.3 新增诊断指标
+这些字段的用途：
+
+- 判断 agent 是否拆出了正确 slot。
+- 判断 final 前是否读取过 final slot memory。
+- 判断 write 失败是参数错误、未知 slot、未知 marker，还是证据与 slot 不匹配。
+- 判断服务层是否拦截了提前 final。
+- 判断缓存命中是否异常下降。
+
+### 9.3 后置诊断指标
+
+以下指标不作为本期实现范围，只在现有指标超过基线后再考虑：
 
 ```text
 slot_coverage_rate
@@ -808,12 +832,11 @@ early_final_count
 source_precision_by_slot
 ```
 
-这些指标用于把失败原因拆开：
+后置原因：
 
-- 检索没召回。
-- 召回了但没写入正确 slot。
-- 写入了但 final 越界。
-- 未完成 required slots 就提前 final。
+- 当前优先级是修复 agent workflow，让现有 RAGAS / non-LLM 指标高于基线。
+- 诊断指标会增加实现和评估维护成本，容易把目标从“回答质量提升”转移到“观测面扩大”。
+- 必需排障能力已经由第 9.2 的运行监控字段覆盖。
 
 ## 10. 示例
 
@@ -852,19 +875,36 @@ role_self_approval_constraint
 
 ## 11. 文件影响
 
+### 11.1 范围自检结论
+
+本次复查发现，原 spec 有几类改动范围写得不够清楚，现已在下表补齐：
+
+| 原先不清楚的范围 | 澄清后的设计边界 |
+|---|---|
+| 状态模型只写“增加字段”，未说明旧字段关系 | `answer_slots` / slot memory 成为 source of truth；旧 `sub_queries` / `mastered_info` 不再驱动新工作流，最多作为迁移期内部兼容字段 |
+| 运行观测写成评估扩展 | 本期不新增评估指标，只保留第 9.2 的最小运行监控字段 |
+| `service.py` 只写“补充运行输出” | 明确为注册 slot tools、初始化 slot state、final 前健康检查、Knowledge Memory 沉淀保护、输出最小监控字段 |
+| prompt 文件只列 `agentic_system.md` | `prompts.py` 也需要更新 `exit_prompt` 与 slot memory helper，避免继续引用旧草稿记忆 |
+| evaluation 范围含糊 | 只改 `experiment.py` 的 agentic adapter 拼接 answerable/unanswerable；不扩展 `AgenticTaskOutput` 来持久化新诊断字段 |
+| 测试范围过宽 | 单元测试按 models/tools/service/prompts/evaluation adapter 拆；集成测试只覆盖两个失败样本和 early final 守卫 |
+
 需要重设计或修改：
 
-| 文件 | 变更 |
+| 文件 | 明确改动内容 |
 |---|---|
-| `src/knowflow/agentic_rag/models.py` | 增加 AnswerSlot / slot memory 状态字段；修正 marker map 清空语义 |
-| `src/knowflow/agentic_rag/tools.py` | 新增 upsert_answer_slots、read_slot_memory；改造 search_knowledge_base 和 write_slot_answers |
-| `src/knowflow/agentic_rag/service.py` | 注册新 tools；增加 final 后置健康检查；补充 trace 输出 |
-| `configs/prompts/agentic_system.md` | 改为槽位规划 few-shot、slot search/write/read 工作流说明，并定义新增 XML 标签 |
+| `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
+| `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入 |
+| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools，停止注册旧 index-based `write_answer`；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
+| `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
+| `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
-| `src/knowflow/evaluation/experiment.py` | 合并 answerable/unanswerable；输出新增 trace 字段时保持兼容 |
-| `src/knowflow/evaluation/models.py` | 如需持久化 trace，扩展 AgenticTaskOutput |
-| `tests/unit/agentic_rag/` | 更新 tool、model、service 单元测试 |
-| `tests/integration/` | 增加两条失败样本回归 |
+| `src/knowflow/evaluation/experiment.py` | 修正 agentic adapter：`answer` 合并 `answerable` 和非空 `unanswerable`，`sources` 仍来自 final slot memory sources，继续输出 `cache_hit_rate`；不新增 slot 诊断指标 |
+| `tests/unit/agentic_rag/test_models.py` | 覆盖 slot state、marker map 清空、final_memory_read、最小监控字段默认值 |
+| `tests/unit/agentic_rag/test_tools.py` | 覆盖 slot 规划、slot-only search、candidate_slots XML、slot batch write、read_slot_memory、write 拒绝路径 |
+| `tests/unit/agentic_rag/test_service.py` | 覆盖工具注册、early final 守卫、Knowledge Memory 沉淀保护、sources 只来自 slot memory |
+| `tests/unit/agentic_rag/test_prompts.py` | 覆盖 agentic system prompt 顶层结构、few-shot、`exit_prompt`、XML 标签说明 |
+| `tests/unit/evaluation/` | 覆盖 agentic adapter 合并 answerable/unanswerable，且不要求后置指标字段 |
+| `tests/integration/test_agentic_rag.py` | 增加两条失败样本回归和 early final 回归 |
 
 保持不变：
 
@@ -873,6 +913,7 @@ role_self_approval_constraint
 | `src/knowflow/retrieval/` | 检索能力已能覆盖失败样本，问题在 agent workflow |
 | `src/knowflow/runtime/` | Runtime RAG 是对照管线，不参与本次修复 |
 | `src/knowflow/indexing/` | chunk 与索引结构无需调整 |
+| `src/knowflow/evaluation/models.py` | 现有 `AgenticTaskOutput.answer/sources/cache_hit_rate` 足够承载本期评估输出，不为后置诊断指标扩展模型 |
 | Knowledge Memory 默认配置 | 当前评估中已关闭，不作为本次修复核心 |
 
 ## 12. 验证计划
@@ -906,9 +947,9 @@ role_self_approval_constraint
 
 评估验证：
 
-- 对比修复前后 agentic RAG 的 factual correctness、faithfulness、non-LLM context recall。
-- 新增 slot coverage 统计，确认失败样本从“没拆槽位”变成“槽位已覆盖”。
-- 确认 cache hit rate 不因草稿读取工具显著恶化。
+- 使用同一评估集对比 Runtime RAG 基线、修复前 Agentic RAG、修复后 Agentic RAG。
+- 验证修复后 Agentic RAG 的 `factual_correctness`、`faithfulness`、`non_llm_context_recall`、`cache_hit_rate` 高于对应基线；若某项没有 Runtime RAG 对应字段，则至少不得低于修复前 Agentic RAG。
+- 不把 slot coverage 等后置指标作为本期验收项。
 
 ## 13. 设计取舍
 
