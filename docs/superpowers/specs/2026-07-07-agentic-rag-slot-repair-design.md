@@ -117,7 +117,7 @@ Owner: KnowFlow
 
 需要修正：
 
-- marker 应使用单调递增 `next_marker_index` 或等价机制，不能只用 `len(existing_queries)` 生成。
+- marker 应使用单调递增 `next_marker_index` 或等价机制，不能用已有 query/slot 数量推导。
 - `marker_to_chunk_id` 清空必须真的清空当前 active evidence map，不能被 reducer 保留旧 marker。
 
 ### 4.4 沿用 batch write 思路
@@ -138,7 +138,6 @@ Owner: KnowFlow
 slot_id: lodging_standard_shanghai
 slot_question: 上海出差住宿标准是多少？
 required: true
-retrieval_question: 上海出差时住宿标准是多少？
 status: pending
 ```
 
@@ -149,6 +148,14 @@ status: pending
 - 同一请求内唯一。
 - 优先表达答案职责，如 `role_self_approval_constraint`，不要使用 `slot_1`。
 
+`slot_question` 同时承担两项职责：
+
+- 面向 agent 和 trace 的人类可读槽位问题。
+- 直接作为现有检索链路的自然语言输入。
+
+因此 `slot_question` 必须是完整、具体、可检索的自然语言问题，而不是抽象标签或关键词串。
+它应保留用户原词和关键约束，例如城市、职级、时间、金额、审批关系、异常条件。
+
 ### 5.2 新增槽位规划工具
 
 工具签名使用 primitive aligned arrays，避免模型输出 class 作为 tool args。
@@ -158,17 +165,16 @@ upsert_answer_slots(
     slot_ids: list[str],
     slot_questions: list[str],
     required: list[bool],
-    retrieval_questions: list[str],
 )
 ```
 
 职责：
 
 - 在任何检索前创建或更新 answer slots。
-- 校验四个数组长度一致。
+- 校验三个数组长度一致。
 - 校验 `slot_id` 格式和唯一性。
 - 将新 slot 状态设为 `pending`。
-- `retrieval_questions` 必须是可直接交给现有检索链路的自然语言问题，不是关键词列表。
+- `slot_questions` 必须是可直接交给现有检索链路的自然语言问题，不是关键词列表。
 - 返回紧凑确认，不返回完整草稿：
 
 ```text
@@ -181,13 +187,13 @@ upsert_answer_slots(
 - 用户身份、地点、职级、金额、时间、审批关系等约束如果会影响答案，也必须建 required slot。
 - optional slot 只用于解释性补充，不得阻塞 final。
 
-`retrieval_question` 的语义：
+`slot_question` 的检索语义：
 
-- 它是“这个 slot 要拿什么问题去检索”的自然语言表达。
-- 不是 BM25 关键词串，不做手工分词，不预先抽成 `上海 出差 住宿标准` 这类词袋。
-- 必须保留用户原词和关键约束，如城市、职级、时间、申请人与审批关系。
-- 工具会继续调用 `RetrievalService.retrieve_async()`；如果 `QueryRewriter` 启用，BM25 通道仍由现有 query rewriter 改写，vector 通道仍使用原始自然语言问题。
-- Agent 不负责替代 runtime RAG 的查询重写，只负责把用户问题拆成覆盖完整的 slot-level retrieval questions。
+- 它不是 BM25 关键词串，不做手工分词，不预先抽成 `上海 出差 住宿标准` 这类词袋。
+- 工具会继续调用 `RetrievalService.retrieve_async(slot_question)`。
+- 如果 `QueryRewriter` 启用，BM25 通道仍由现有 query rewriter 改写。
+- vector 通道仍使用原始 `slot_question`。
+- Agent 不负责替代 runtime RAG 的查询重写，只负责把用户问题拆成覆盖完整的 slot questions。
 
 ### 5.3 改造 search_knowledge_base 参数，但保留扁平返回
 
@@ -196,16 +202,14 @@ upsert_answer_slots(
 ```python
 search_knowledge_base(
     slot_ids: list[str],
-    retrieval_questions: list[str],
 )
 ```
 
 约束：
 
-- `len(slot_ids) == len(retrieval_questions)`。
 - 每个 `slot_id` 必须已存在。
-- 一个 retrieval question 对应一个 slot。
-- 工具内部继续并发检索、全局去重、生成 marker。
+- 工具根据 `slot_id` 从 state 中读取对应 `slot_question`。
+- 工具内部继续按 `slot_question` 并发检索、全局去重、生成 marker。
 
 返回仍然是扁平 XML，但 `<querys>` 升级为 `<candidate_slots>`：
 
@@ -215,10 +219,10 @@ search_knowledge_base(
   <chunk marker="c0" doc_id="..." title="差旅与报销制度" score="0.92">
     <candidate_slots>
       <slot id="lodging_standard_shanghai">
-        <retrieval_question>上海出差时住宿标准是多少？</retrieval_question>
+        <slot_question>上海出差住宿标准是多少？</slot_question>
       </slot>
       <slot id="overlimit_policy">
-        <retrieval_question>住宿超标时如何处理？</retrieval_question>
+        <slot_question>住宿超标时如何处理？</slot_question>
       </slot>
     </candidate_slots>
     chunk 原文...
@@ -228,7 +232,7 @@ search_knowledge_base(
 
 `candidate_slots` 的语义：
 
-- 表示“该 chunk 被哪些 slot retrieval question 召回”。
+- 表示“该 chunk 被哪些 slot question 召回”。
 - 不表示 chunk 内容已经被确认能支撑该 slot。
 - write 时仍由模型判断证据是否真实支撑答案。
 - 工具层可用它拒绝明显错配，例如 marker 完全不在当前 slot 的候选列表中。
@@ -356,14 +360,14 @@ markers = ["c4", "c5"]
 ### 5.7 BM25 查询重写 prompt 改为 few-shot
 
 当前 `configs/prompts/rewrite_bm25.md` 是纯规则 prompt，要求小模型提取 2-4 个关键词。
-在 slot-level retrieval question 引入后，重写输入会更短、更聚焦，但也更依赖小模型保留关键约束。
+在 slot_question 变成槽位级检索输入后，重写输入会更短、更聚焦，但也更依赖小模型保留关键约束。
 因此 BM25 rewrite prompt 应从 rule-only 改为 few-shot 范式。
 
 保持不变：
 
 - `QueryRewriter` 类、调用接口和配置不变。
 - `RetrievalService.retrieve_async()` 的 dual-path 逻辑不变。
-- vector 通道仍使用原始 `retrieval_question`。
+- vector 通道仍使用原始 `slot_question`。
 - BM25 通道仍只接收 rewrite 后文本。
 
 需要调整：
@@ -404,7 +408,7 @@ markers = ["c4", "c5"]
 注意：
 
 - few-shot 只约束 BM25 rewrite 输出，不替代 slot planning。
-- 如果 `retrieval_question` 本身已很短，rewrite 可以保留原词并去掉疑问词，不需要强行压缩到 2-4 个词。
+- 如果 `slot_question` 本身已很短，rewrite 可以保留原词并去掉疑问词，不需要强行压缩到 2-4 个词。
 - 不能把 few-shot 示例写成外部常识；示例应来自当前知识库领域。
 
 ## 6. 新工作流
@@ -414,7 +418,7 @@ User question
   ↓
 upsert_answer_slots
   ↓
-search_knowledge_base(slot_ids, retrieval_questions)
+search_knowledge_base(slot_ids)
   ↓
 write_slot_answers
   ↓
@@ -431,7 +435,7 @@ Final answer
 
 - 未规划 slot，不得检索。
 - 未完成 required slots，不得 final。
-- 首轮检索不能只依赖原始问题；必须覆盖 required slots 的 retrieval questions。
+- 首轮检索不能只依赖原始问题；必须覆盖 required slots 的 slot questions。
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
 
@@ -484,7 +488,7 @@ Agent 返回后，`AgenticRAGService.ask()` 检查：
 
 ```text
 planned_slots
-slot_retrieval_questions
+slot_questions
 slot_status_before_final
 invalid_write_attempts
 unknown_slot_write_attempts
