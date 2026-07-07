@@ -1,12 +1,14 @@
 import asyncio
 import json
 import os
+import re
 from typing import Any
 
 from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 
+from knowflow.agentic_rag.models import AnswerSlot
 from knowflow.agentic_rag.prompts import format_draft_memory, get_exit_prompt
 from knowflow.contracts.retrieval import CandidateNode
 
@@ -146,6 +148,75 @@ async def _batch_semantic_dedup(
 # ---------------------------------------------------------------------------
 # Tool factories
 # ---------------------------------------------------------------------------
+
+_SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
+    return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
+
+
+def make_upsert_answer_slots():
+    """Factory: create the upsert_answer_slots tool function."""
+
+    def upsert_answer_slots(
+        slot_ids: list[str],
+        slot_questions: list[str],
+        required: list[bool],
+        runtime: Any,
+    ) -> Command:
+        """Plan answer slots before searching.
+
+        Args:
+            slot_ids: Stable lowercase ids using letters, digits, and underscores.
+            slot_questions: Natural-language questions used for retrieval.
+            required: Whether each slot blocks final answer completion.
+            runtime: Injected by LangGraph. Do not supply this from the agent/tool caller.
+        """
+        if not (len(slot_ids) == len(slot_questions) == len(required)):
+            return Command(update={
+                "messages": _tool_message(
+                    "错误: slot_ids、slot_questions、required 长度不一致。", runtime
+                ),
+            })
+
+        if len(set(slot_ids)) != len(slot_ids):
+            return Command(update={
+                "messages": _tool_message("错误: slot_id 不能重复。", runtime),
+            })
+
+        slots: dict[str, dict] = {}
+        for slot_id, question, is_required in zip(slot_ids, slot_questions, required):
+            if not _SLOT_ID_RE.match(slot_id):
+                return Command(update={
+                    "messages": _tool_message(f"错误: 非法 slot_id={slot_id}。", runtime),
+                })
+            if not question.strip():
+                return Command(update={
+                    "messages": _tool_message(
+                        f"错误: slot_id={slot_id} 的 slot_question 不能为空。", runtime
+                    ),
+                })
+
+            slot = AnswerSlot(
+                slot_id=slot_id,
+                slot_question=question,
+                required=bool(is_required),
+                status="pending",
+                answer="",
+                markers=[],
+                sources=[],
+            )
+            slots[slot_id] = slot.model_dump()
+
+        slot_list = ", ".join(slot_ids)
+        return Command(update={
+            "answer_slots": slots,
+            "messages": _tool_message(f"已登记 {len(slots)} 个回答槽位: {slot_list}。", runtime),
+        })
+
+    return upsert_answer_slots
+
 
 def make_search_knowledge_base(
     retrieval_service,

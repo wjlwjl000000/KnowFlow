@@ -8,9 +8,9 @@ from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
 from knowflow.agentic_rag.tools import (
-    _assign_markers,
     _build_search_results_xml,
     make_search_knowledge_base,
+    make_upsert_answer_slots,
     make_write_answer,
 )
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
@@ -106,6 +106,54 @@ class TestBuildSearchResultsXML:
 
         assert "<duplicates_skipped>" in xml
         assert "重复的问题" in xml
+
+
+class TestUpsertAnswerSlots:
+    def test_creates_pending_slots(self) -> None:
+        tool = make_upsert_answer_slots()
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = tool(
+            slot_ids=["lodging_standard_shanghai", "overlimit_policy"],
+            slot_questions=["上海出差住宿标准是多少？", "住宿超标时如何处理？"],
+            required=[True, True],
+            runtime=runtime,
+        )
+
+        slots = result.update["answer_slots"]
+        assert slots["lodging_standard_shanghai"]["status"] == "pending"
+        assert slots["overlimit_policy"]["required"] is True
+        assert slots["lodging_standard_shanghai"]["answer"] == ""
+        assert slots["lodging_standard_shanghai"]["markers"] == []
+        assert slots["lodging_standard_shanghai"]["sources"] == []
+        assert "已登记 2 个回答槽位" in result.update["messages"][0].content
+
+    def test_rejects_mismatched_lengths(self) -> None:
+        tool = make_upsert_answer_slots()
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = tool(
+            slot_ids=["one"],
+            slot_questions=["问题一？", "问题二？"],
+            required=[True],
+            runtime=runtime,
+        )
+
+        assert "长度不一致" in result.update["messages"][0].content
+        assert "answer_slots" not in result.update
+
+    def test_rejects_invalid_slot_id(self) -> None:
+        tool = make_upsert_answer_slots()
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = tool(
+            slot_ids=["Slot One"],
+            slot_questions=["问题一？"],
+            required=[True],
+            runtime=runtime,
+        )
+
+        assert "非法 slot_id" in result.update["messages"][0].content
 
 
 class TestSearchKnowledgeBase:
