@@ -456,7 +456,7 @@ slot memory card，必须足够支撑最终回答。
 
 长度建议：
 
-- 简单事实 slot：80-180 字。
+- 简单事实 slot：180-300 字。
 - 流程或例外 slot：180-450 字。
 - 硬上限：600 字。
 
@@ -468,10 +468,109 @@ answer = "L3-L4 员工可审批团队内低风险流程，但不可审批本人�
 markers = ["c4", "c5"]
 ```
 
-### 5.7 Agentic system prompt 改为 few-shot 槽位工作流
+### 5.7 Agentic system prompt 重设计
 
-`configs/prompts/agentic_system.md` 也应采用 few-shot 范式，尤其用于稳定问题拆解和
-tool 调用顺序。规则说明仍保留，但核心行为应通过 2-4 个短示例固化。
+`configs/prompts/agentic_system.md` 需要从“自由研究型 agent 指令”重设计为
+“槽位状态机指令”。目标不是让模型自由决定是否拆分，而是让模型按固定阶段完成：
+规划槽位、检索槽位、写入槽位记忆、读取状态、最终回答。
+
+#### 5.7.1 Prompt 顶层结构
+
+新的 system prompt 应按以下顺序组织，避免规则分散：
+
+```markdown
+# Role
+# Hard Boundaries
+# Workflow State Machine
+# Slot Planning Rules
+# Search Rules
+# Write Slot Memory Rules
+# Read Memory And Final Rules
+# XML Tags
+# Tool Calling Rules
+# Few-shot Examples
+# Final Answer Format
+```
+
+各部分职责：
+
+- `Role`：说明 agent 是企业知识库证据研究助手，不是操作执行者。
+- `Hard Boundaries`：只能基于写入 slot memory 的证据回答；不得使用 raw search result 中未写入的信息生成 final。
+- `Workflow State Machine`：强制 tool 顺序，禁止跳步。
+- `Slot Planning Rules`：定义 required/optional slot，说明如何从用户问题提取显式约束。
+- `Search Rules`：只检索 required pending slots；默认不检索原始问题。
+- `Write Slot Memory Rules`：定义 slot memory card 的信息密度、引用 marker、无法回答写法。
+- `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`。
+- `XML Tags`：定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>`。
+- `Tool Calling Rules`：列出 agent-facing args；强调不得传 `runtime`。
+- `Few-shot Examples`：用项目内案例演示正确和错误拆分。
+- `Final Answer Format`：保持 `<answerable>` / `<unanswerable>` 输出格式。
+
+#### 5.7.2 Workflow State Machine
+
+Prompt 中必须明确以下状态机：
+
+```text
+1. 读取 <user_question>
+2. 调用 upsert_answer_slots 创建 required slots
+3. 调用 search_knowledge_base 检索 pending required slots
+4. 调用 write_slot_answers 写入 slot memory card
+5. 调用 read_slot_memory("status")
+6. 若仍有 required pending slot，继续 search/write，或标注 unanswerable
+7. required slots 全部 answered/unanswerable 后，调用 read_slot_memory("final")
+8. 只基于 final slot memory 生成最终 XML 回答
+```
+
+禁止规则：
+
+- 禁止未调用 `upsert_answer_slots` 就检索。
+- 禁止未调用 `write_slot_answers` 就 final。
+- 禁止 required slot 仍 pending 时 final。
+- 禁止直接从 `<search_results>` 生成 final。
+- 禁止把 optional/global_context 当作 required slot 覆盖完成的替代品。
+
+#### 5.7.3 Slot Planning Rules
+
+Prompt 应要求 agent 先识别用户问题中的显式约束：
+
+- 身份与职级：如 L3、团队负责人、客户成功经理。
+- 地点与城市等级：如上海、一线城市。
+- 时间与数量：如 3 天、连续 4 小时、24 小时内。
+- 审批关系：本人审批、部门负责人、直属主管、HR。
+- 风险边界：高风险工具、数据导出、绕过审批。
+- 异常条件：未请假、无法联系、远程办公、网络故障。
+
+每个会影响答案的约束都必须进入某个 required slot。slot question 必须是自然语言问题，
+不是关键词或标签。
+
+#### 5.7.4 Search Rules
+
+Prompt 应明确：
+
+- `search_knowledge_base` 只接收 `slot_ids`。
+- tool 会从 state 读取 `slot_question` 检索。
+- 首轮默认只检索 required slots。
+- 原始问题检索不是默认路径；只有 slot 规划失败、无法安全拆解或 debug 时才用 optional `global_context`。
+- 检索返回的 `candidate_slots` 只表示召回关系，不表示事实支持。
+
+#### 5.7.5 Write Slot Memory Rules
+
+Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够生成 final 的压缩证据”。
+
+写入要求：
+
+- `answered` 必须引用 marker。
+- `unanswerable` 必须说明证据不足或未命中原因。
+- 简单事实 slot 写 180-300 字。
+- 流程或例外 slot 写 180-450 字。
+- 硬上限 600 字。
+- 必须保留数字、时间、适用条件、审批人、例外条件和限制项。
+- 必须删除检索过程、相邻但无关流程、无 marker 支撑的推测。
+
+#### 5.7.6 Few-shot Examples
+
+Agentic system prompt 应采用 few-shot 范式稳定拆分。规则说明仍保留，但核心行为通过
+2-4 个项目内示例固化。
 
 few-shot 示例必须覆盖：
 
@@ -506,6 +605,23 @@ few-shot 示例必须覆盖：
 - sudden_departure_handover: 员工突然离职或失联时如何回收权限？
 原因：这是相邻流程，不是该问题的直接诉求。
 ```
+
+#### 5.7.7 Tool Contract In Prompt
+
+Prompt 中必须明确列出 agent-facing tool 调用形式：
+
+```python
+upsert_answer_slots(slot_ids, slot_questions, required)
+search_knowledge_base(slot_ids)
+write_slot_answers(slot_ids, statuses, answers, markers)
+read_slot_memory(mode)
+```
+
+同时说明：
+
+- agent 永远不要传 `runtime`。
+- `runtime` 由系统自动注入。
+- tool docstring 是参数契约，以 docstring 为准。
 
 ### 5.8 Agentic system prompt XML 标签说明
 
@@ -787,7 +903,9 @@ role_self_approval_constraint
 10. 每个 tool docstring 明确 agent-facing args、runtime 注入、state 副作用、返回格式、失败处理和禁止事项。
 11. `candidate_slots` 使用 `<slot id="..." question="..." />` 属性式格式，不使用嵌套 `<slot_question>` 子标签。
 12. `configs/prompts/agentic_system.md` 明确定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>` 的语义。
-13. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除和 required slot 未完成不得 final。
+13. Agentic system prompt 包含指定顶层结构：Role、Hard Boundaries、Workflow State Machine、Slot Planning Rules、Search Rules、Write Slot Memory Rules、Read Memory And Final Rules、XML Tags、Tool Calling Rules、Few-shot Examples、Final Answer Format。
+14. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除和 required slot 未完成不得 final。
+15. Agentic system prompt 明确 simple fact slot 写入尺度为 180-300 字。
 
 集成测试：
 
