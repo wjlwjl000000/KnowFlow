@@ -43,7 +43,8 @@ def agentic_rag_task(
     cache_stats = getattr(service, "last_cache_stats", None) or {}
     if not isinstance(cache_stats, dict):
         cache_stats = {}
-    hit_rate = cache_stats.get("cache_hit_rate")
+    cache_hit_rate = cache_stats.get("cache_hit_rate")
+    hit_rate = cache_hit_rate / 100 if cache_hit_rate is not None else None
 
     ans_preview = result.answerable[:100] if result.answerable else ""
     sources_n = len(result.sources or [])

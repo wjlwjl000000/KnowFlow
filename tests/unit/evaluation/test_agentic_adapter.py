@@ -16,7 +16,7 @@ def test_agentic_adapter_combines_answerable_and_unanswerable() -> None:
             sources=["source1"],
         )
     )
-    service.last_cache_stats = {"cache_hit_rate": 0.75}
+    service.last_cache_stats = {"cache_hit_rate": 75.0}
 
     result = agentic_rag_task({"user_input": "复杂问题？"}, service)
 
