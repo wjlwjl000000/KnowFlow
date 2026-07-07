@@ -100,6 +100,7 @@ class TestAnswerSlot:
         )
 
         assert card.status == "answered"
+        assert card.answer == "住宿超标原则上个人承担，例外需部门负责人审批。"
         assert card.markers == ["c0"]
         assert card.sources[0]["chunk_id"] == "doc_1"
 
