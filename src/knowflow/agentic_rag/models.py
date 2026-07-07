@@ -1,8 +1,42 @@
 from operator import add
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 from langchain.agents import AgentState
+
+
+SlotStatus = Literal["pending", "answered", "unanswerable"]
+
+
+class SlotMemoryCard(BaseModel):
+    """Compressed evidence for one answer slot."""
+
+    slot_id: str
+    status: SlotStatus = "pending"
+    answer: str = ""
+    markers: list[str] = Field(default_factory=list)
+    sources: list[dict] = Field(default_factory=list)
+
+
+class AnswerSlot(BaseModel):
+    """One answer obligation planned before retrieval."""
+
+    slot_id: str
+    slot_question: str
+    required: bool = True
+    status: SlotStatus = "pending"
+    answer: str = ""
+    markers: list[str] = Field(default_factory=list)
+    sources: list[dict] = Field(default_factory=list)
+
+
+class WriteRejections(BaseModel):
+    """Minimal run monitoring for rejected write attempts."""
+
+    invalid_args: int = 0
+    unknown_slot: int = 0
+    unknown_marker: int = 0
+    candidate_slot_mismatch: int = 0
 
 
 def _merge_mastered_info(left: list[str], right: list[str]) -> list[str]:
@@ -26,6 +60,24 @@ def _merge_marker_dicts(left: dict[str, dict], right: dict[str, dict]) -> dict[s
     return {**left, **right}
 
 
+def _merge_answer_slots(left: dict[str, dict], right: dict[str, dict]) -> dict[str, dict]:
+    result = dict(left or {})
+    result.update(right or {})
+    return result
+
+
+def _replace_marker_dicts(left: dict[str, dict], right: dict[str, dict]) -> dict[str, dict]:
+    return dict(right or {})
+
+
+def _merge_write_rejections(left: dict[str, int], right: dict[str, int]) -> dict[str, int]:
+    base = WriteRejections().model_dump()
+    base.update(left or {})
+    for key, value in (right or {}).items():
+        base[key] = int(base.get(key, 0)) + int(value)
+    return base
+
+
 class KnowFlowAgentState(AgentState):
     """Agent state for the agentic RAG loop.
 
@@ -36,8 +88,13 @@ class KnowFlowAgentState(AgentState):
     sub_queries: Annotated[list[str], add]
     mastered_info: Annotated[list[str], _merge_mastered_info]
     source_pool: Annotated[list[dict], add]
-    marker_to_chunk_id: Annotated[dict[str, dict], _merge_marker_dicts]
+    marker_to_chunk_id: Annotated[dict[str, dict], _replace_marker_dicts]
     remaining_searches: int
+    answer_slots: Annotated[dict[str, dict], _merge_answer_slots]
+    final_memory_read: bool
+    next_marker_index: int
+    write_rejections: Annotated[dict[str, int], _merge_write_rejections]
+    early_final_blocked: bool
 
 
 class FinalAnswer(BaseModel):
