@@ -30,9 +30,11 @@ class AgenticRAGService:
     """Agentic RAG pipeline — iterative LLM-driven research loop.
 
     Wraps a LangChain create_agent with:
-    - search_knowledge_base: concurrent chunk retrieval with marker system
-    - write_answer: record findings, resolve marker→chunk_id, update source_pool
-    - @dynamic_prompt middleware: inject draft memory + knowledge memory + exit prompt
+    - upsert_answer_slots: plan required answer obligations before retrieval
+    - search_knowledge_base: retrieve evidence for existing answer slots
+    - write_slot_answers: compress marked evidence into slot memory
+    - read_slot_memory: expose compact status/full/final slot memory XML
+    - @dynamic_prompt middleware: inject knowledge memory context
     - KnowledgeMemoryService (Phase 2): optional long-term cross-chunk reasoning cache
 
     Phase 1: construct without knowledge_memory (core loop works independently).
