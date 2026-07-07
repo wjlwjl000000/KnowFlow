@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from knowflow.agentic_rag.prompts import (
@@ -14,14 +16,31 @@ class TestLoadStaticPrompt:
         prompt = load_static_prompt()
         assert isinstance(prompt, str)
         assert len(prompt) > 100
-        assert "# Role" in prompt
-        assert "Evidence Boundary" in prompt
 
-    def test_contains_workflow_steps(self) -> None:
+    def test_contains_slot_workflow_sections_and_rules(self) -> None:
         prompt = load_static_prompt()
-        assert "search_knowledge_base" in prompt
-        assert "write_answer" in prompt
-        assert "FinalAnswer" in prompt
+        for heading in [
+            "# Role",
+            "# Hard Boundaries",
+            "# Workflow State Machine",
+            "# Slot Planning Rules",
+            "# Search Rules",
+            "# Write Slot Memory Rules",
+            "# Read Memory And Final Rules",
+            "# XML Tags",
+            "# Few-shot Examples",
+            "# Final Answer Format",
+        ]:
+            assert heading in prompt
+
+        assert "检索入口只有 slot" in prompt
+        assert "search_knowledge_base 只接收已存在的 slot_ids" in prompt
+        assert "不存在独立原问题检索路径" in prompt
+        assert "final 前必须调用 read_slot_memory(mode=\"final\")" in prompt
+        assert "final answer 只能从 final slot memory 合成" in prompt
+        assert "简单事实 slot 写 180-300 字" in prompt
+        assert 'question="上海出差住宿标准是多少？"' in prompt
+        assert "<final_answer>" in prompt
 
 
 class TestExitPrompt:
@@ -30,8 +49,21 @@ class TestExitPrompt:
         assert "<exit_prompt>" in exit_prompt
         assert "</exit_prompt>" in exit_prompt
         assert "检索轮数已达上限" in exit_prompt
-        assert "FinalAnswer" in exit_prompt
-        assert "不得再调用任何 tool" in exit_prompt
+        assert "不得再调用 search_knowledge_base" in exit_prompt
+        assert "read_slot_memory" in exit_prompt
+        assert "final slot memory" in exit_prompt
+
+
+class TestBM25RewritePrompt:
+    def test_contains_few_shot_examples(self) -> None:
+        prompt_path = (
+            Path(__file__).parents[3] / "configs" / "prompts" / "rewrite_bm25.md"
+        )
+        prompt = prompt_path.read_text(encoding="utf-8")
+
+        assert "输入：我是 L3 级客户成功经理" in prompt
+        assert "输出：L3 客户成功经理 上海 出差 住宿标准" in prompt
+        assert "输入：未请假且连续 4 小时无法联系" in prompt
 
 
 class TestFormatDraftMemory:

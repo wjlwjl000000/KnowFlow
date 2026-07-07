@@ -9,8 +9,16 @@ _EXIT_PROMPT = """
 
 ## ⚠️ 检索轮数已达上限
 
-你已用完配置允许的最大检索轮数。请**立即**基于当前草稿记忆中的掌握信息，
-生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。
+检索轮数已达上限，retrieval rounds are exhausted。
+
+从现在起：
+- 不得再调用 search_knowledge_base。
+- 不得新增 answer slots。
+- 不得调用 write_slot_answers 扩展新证据；只能使用已经写入的 slot memory。
+- 不得从 raw search results 生成 final answer。
+- 如果还没有读取 final slot memory，只允许调用 read_slot_memory(mode="final")。
+- 如果已经读取 final slot memory，必须直接从 final slot memory 生成最终回答。
+- 未完成的 required slots 必须写入 <unanswerable>，原因说明为证据不足。
 
 </exit_prompt>"""
 
