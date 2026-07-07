@@ -1,8 +1,7 @@
 import asyncio
-import json
-import os
 import re
 from typing import Any
+from xml.sax.saxutils import escape, quoteattr
 
 from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
@@ -18,131 +17,60 @@ from knowflow.contracts.retrieval import CandidateNode
 # ---------------------------------------------------------------------------
 
 def _build_search_results_xml(
-    sub_queries: list[str],
+    slot_ids: list[str],
+    slot_questions: list[str],
     results: list[list[CandidateNode]],
     marker_map: dict[str, dict],
     start_offset: int,
     duplicates: list[str] | None = None,
 ) -> str:
-    """Build a flat, deduplicated <search_results> XML response.
-
-    Chunks are deduplicated by *doc_id* across all sub_queries within this
-    call.  Each unique chunk is emitted once with a ``querys`` attribute
-    listing every sub_query that retrieved it.
-    """
+    """Build a flat, content-deduplicated <search_results> XML response."""
     parts = ["<search_results>"]
+    unique: dict[str, tuple[CandidateNode, dict[str, str]]] = {}
 
-    # --- dedup by content (same doc can have many chunks) ---
-    unique: dict[str, tuple[CandidateNode, set[str]]] = {}
-    for query, nodes in zip(sub_queries, results):
+    for slot_id, question, nodes in zip(slot_ids, slot_questions, results):
         for node in nodes:
-            key = node.content
-            if key in unique:
-                unique[key][1].add(query)
-            else:
-                unique[key] = (node, {query})
+            if node.content not in unique:
+                unique[node.content] = (node, {})
+            unique[node.content][1][slot_id] = question
 
     parts.append(f"  <chunks_retrieved>{len(unique)}</chunks_retrieved>")
 
-    # --- assign markers & emit chunks ---
-    for i, (_, (node, querys)) in enumerate(unique.items()):
+    for i, (_, (node, candidate_slots)) in enumerate(unique.items()):
         marker = f"c{start_offset + i}"
         doc_id = node.metadata.doc_id
+        slot_id_list = sorted(candidate_slots)
         marker_map[marker] = {
             "chunk_id": doc_id,
             "content": node.content,
             "title": node.metadata.title,
             "source_path": node.metadata.source_path,
+            "candidate_slots": slot_id_list,
         }
         parts.append(
-            f'  <chunk marker="{marker}" '
-            f'doc_id="{doc_id}" '
-            f'title="{node.metadata.title}" '
-            f'score="{node.score:.2f}">'
+            f"  <chunk marker={quoteattr(marker)} "
+            f"doc_id={quoteattr(doc_id)} "
+            f"title={quoteattr(node.metadata.title)} "
+            f"score={quoteattr(f'{node.score:.2f}')}>"
         )
-        parts.append("    <querys>")
-        for q in sorted(querys):
-            parts.append(f"      <q>{q}</q>")
-        parts.append("    </querys>")
-        parts.append(f"    {node.content}")
+        parts.append("    <candidate_slots>")
+        for slot_id in slot_id_list:
+            parts.append(
+                f"      <slot id={quoteattr(slot_id)} "
+                f"question={quoteattr(candidate_slots[slot_id])} />"
+            )
+        parts.append("    </candidate_slots>")
+        parts.append(f"    {escape(node.content)}")
         parts.append("  </chunk>")
 
     if duplicates:
         parts.append("  <duplicates_skipped>")
-        for d in duplicates:
-            parts.append(f"    <query>{d}</query>")
-            parts.append(
-                "    <hint>该问题已检索过，请检查草稿记忆或拆分为更细的子问题</hint>"
-            )
+        for duplicate in duplicates:
+            parts.append(f"    <query>{escape(duplicate)}</query>")
         parts.append("  </duplicates_skipped>")
 
     parts.append("</search_results>")
     return "\n".join(parts)
-
-
-# ---------------------------------------------------------------------------
-# Semantic dedup — batch LLM call with few-shot prompt
-# ---------------------------------------------------------------------------
-
-_BATCH_DEDUP_PROMPT = """判断以下"新问题"是否与"已有问题"列表中的任何一个在语义上等价（问的是同一件事）。
-
-已有问题:
-{existing_list}
-
-新问题:
-{new_list}
-
-对每个新问题，判断是否与任一已有问题语义重复。返回 JSON 数组，包含重复的新问题索引（0-based）。
-仅返回 JSON，不要其他内容。
-
-示例1:
-已有问题: ["公司差旅报销上限", "超出上限谁来审批"]
-新问题: ["出差住宿报销标准", "审批流程"]
-输出: [0]
-
-示例2:
-已有问题: ["年假天数计算规则"]
-新问题: ["加班费怎么算", "病假需要什么证明"]
-输出: []
-
-示例3:
-已有问题: ["公司差旅报销上限"]
-新问题: ["差旅报销的最高金额是多少"]
-输出: [0]"""
-
-
-async def _batch_semantic_dedup(
-    new_queries: list[str],
-    existing_queries: list[str],
-    dedup_llm: ChatOpenAI,
-) -> tuple[list[str], list[str]]:
-    """Batch semantic dedup: one LLM call for all new queries."""
-    if not existing_queries or not new_queries:
-        return (new_queries, [])
-
-    existing_list = "\n".join(f"- {q}" for q in existing_queries)
-    new_list = "\n".join(f"[{i}] {q}" for i, q in enumerate(new_queries))
-
-    prompt = _BATCH_DEDUP_PROMPT.format(
-        existing_list=existing_list,
-        new_list=new_list,
-    )
-
-    try:
-        response = await dedup_llm.ainvoke(prompt)
-        text = response.content.strip() if hasattr(response, "content") else str(response).strip()
-        if "```" in text:
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        duplicate_indices: list[int] = json.loads(text)
-
-        unique = [q for i, q in enumerate(new_queries) if i not in duplicate_indices]
-        duplicates = [q for i, q in enumerate(new_queries) if i in duplicate_indices]
-        return (unique, duplicates)
-    except Exception:
-        print("[dedup] batch dedup LLM call failed, treating all as unique")
-        return (new_queries, [])
 
 
 # ---------------------------------------------------------------------------
@@ -227,109 +155,93 @@ def make_search_knowledge_base(
     query_rewriter=None,
     top_n: int = 3,
 ):
-    """Factory: create the search_knowledge_base tool function.
-
-    When *query_rewriter* is provided and enabled, each sub_query is
-    rewritten for the BM25/keyword channel while the original is used
-    for the vector channel (dual-path retrieval).
-    """
+    """Factory: create the slot-only search_knowledge_base tool function."""
 
     async def search_knowledge_base(
-        sub_queries: list[str],
+        slot_ids: list[str],
         runtime: Any,
     ) -> Command:
-        """检索知识库：对每个子问题进行并发检索，返回 XML 格式的 chunk 结果。
+        """Search the knowledge base for existing answer slots.
 
-        参数
-        - sub_queries: 当前待查询的自然语言子问题列表。必须是当前待查询的
-          原始子问题，不做修改。禁止加入与当前任务无关的外部知识或常识。
-          每个子问题应是一个可以独立检索、含义完整的问句，
-          如 ["员工差旅报销上限是多少？", "超出上限由谁审批？"]，而非实体名词列表。
-
-        返回
-        <search_results> 内包含去重后的 <chunk> 元素，
-        每个 chunk 带有 marker="cN" 和 querys（命中该 chunk 的子问题列表）。
-
-        注意：runtime 参数由系统自动注入，调用时无需也不应传入。
+        Args:
+            slot_ids: Existing answer slot ids to search. Each slot's
+                slot_question is used as the retrieval query.
+            runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
+                must not supply this argument.
         """
         state = runtime.state
-
-        existing_queries: list[str] = list(state.get("sub_queries", []))
-        start_offset = len(existing_queries)
-
-        remaining = state.get("remaining_searches", 0)
+        slots = dict(state.get("answer_slots", {}) or {})
+        remaining = int(state.get("remaining_searches", 0))
         new_remaining = max(0, remaining - 1)
+        start_offset = int(state.get("next_marker_index", 0))
 
-        # Batch semantic dedup
-        try:
-            new_queries, duplicates = await _batch_semantic_dedup(
-                sub_queries, existing_queries, dedup_llm
-            )
-        except Exception as e:
-            print(f"[search_knowledge_base] dedup failed: {e}")
-            new_queries = list(sub_queries)
-            duplicates = []
+        unknown_slot_ids = [slot_id for slot_id in slot_ids if slot_id not in slots]
+        if unknown_slot_ids:
+            return Command(update={
+                "messages": _tool_message(
+                    f"错误: 未知 slot_id: {', '.join(unknown_slot_ids)}",
+                    runtime,
+                ),
+            })
 
-        if not new_queries:
+        slot_questions = [str(slots[slot_id].get("slot_question", "")) for slot_id in slot_ids]
+        if not slot_ids:
+            marker_map: dict[str, dict] = {}
             xml = _build_search_results_xml(
-                [], [], {}, start_offset, duplicates=duplicates
+                slot_ids=[],
+                slot_questions=[],
+                results=[],
+                marker_map=marker_map,
+                start_offset=start_offset,
             )
             return Command(update={
                 "remaining_searches": new_remaining,
-                "messages": [
-                    ToolMessage(content=xml, tool_call_id=runtime.tool_call_id)
-                ],
+                "marker_to_chunk_id": marker_map,
+                "next_marker_index": start_offset,
+                "messages": _tool_message(xml, runtime),
             })
 
-        # Append to state
-        updated_sub_queries = existing_queries + new_queries
-        updated_mastered = list(state.get("mastered_info", [])) + [
-            "[待查证]"
-        ] * len(new_queries)
-
-        # Concurrent retrieval
         try:
             results = await asyncio.gather(
                 *[
                     retrieval_service.retrieve_async(
-                        q, config=retriever_config, rewriter=query_rewriter,
+                        question,
+                        config=retriever_config,
+                        rewriter=query_rewriter,
                     )
-                    for q in new_queries
+                    for question in slot_questions
                 ]
             )
         except Exception as e:
             print(f"[search_knowledge_base] retrieval failed: {e}")
             return Command(update={
                 "remaining_searches": new_remaining,
-                "messages": [
-                    ToolMessage(
-                        content=(
-                            f"<search_results>\n"
-                            f"  <error>检索失败: {e}</error>\n"
-                            f"  <hint>请稍后重试，或标注相关子问题为无法回答</hint>\n"
-                            f"</search_results>"
-                        ),
-                        tool_call_id=runtime.tool_call_id,
-                    )
-                ],
+                "messages": _tool_message(
+                    (
+                        "<search_results>\n"
+                        f"  <error>检索失败: {escape(str(e))}</error>\n"
+                        "  <hint>请稍后重试，或将相关 slot 标注为无法回答。</hint>\n"
+                        "</search_results>"
+                    ),
+                    runtime,
+                ),
             })
 
-        results = [list(r[:top_n]) for r in results]
-
+        limited_results = [list(result[:top_n]) for result in results]
         marker_map: dict[str, dict] = {}
         xml = _build_search_results_xml(
-            new_queries, results, marker_map, start_offset,
-            duplicates=duplicates,
+            slot_ids=slot_ids,
+            slot_questions=slot_questions,
+            results=limited_results,
+            marker_map=marker_map,
+            start_offset=start_offset,
         )
 
         return Command(update={
-            "sub_queries": updated_sub_queries,
-            "mastered_info": updated_mastered,
             "remaining_searches": new_remaining,
             "marker_to_chunk_id": marker_map,
-            "messages": [
-                ToolMessage(content=xml, tool_call_id=runtime.tool_call_id)
-            ],
+            "next_marker_index": start_offset + len(marker_map),
+            "messages": _tool_message(xml, runtime),
         })
 
     return search_knowledge_base

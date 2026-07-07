@@ -48,38 +48,50 @@ def _make_fake_runtime(state: dict):
 
 
 class TestBuildSearchResultsXML:
-    def test_builds_xml_for_sub_queries(self) -> None:
-        sub_queries = ["差旅报销上限？"]
-        results = [[_make_candidate_node("a1b2c3d4", "住宿500元/晚", 0.92)]]
+    def test_builds_xml_with_candidate_slots(self) -> None:
+        slot_ids = ["lodging_standard_shanghai"]
+        slot_questions = ["上海 <一级> & 出差住宿标准是多少？"]
+        results = [[_make_candidate_node("a1b2c3d4", "住宿 <500> 元/晚 & 需票据", 0.92)]]
         marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
-            sub_queries, results, marker_map, start_offset=0
+            slot_ids=slot_ids,
+            slot_questions=slot_questions,
+            results=results,
+            marker_map=marker_map,
+            start_offset=0,
         )
 
         assert "<search_results>" in xml
-        assert 'index="0"' in xml
-        assert 'query="差旅报销上限？"' in xml
-        assert 'marker="[c0]"' in xml
+        assert "<candidate_slots>" in xml
+        assert 'marker="c0"' in xml
         assert "a1b2c3d4" in xml
-        assert "住宿500元/晚" in xml
-        assert len(marker_map) == 1
+        assert 'id="lodging_standard_shanghai"' in xml
+        assert 'question="上海 &lt;一级&gt; &amp; 出差住宿标准是多少？"' in xml
+        assert "住宿 &lt;500&gt; 元/晚 &amp; 需票据" in xml
+        assert marker_map["c0"]["candidate_slots"] == ["lodging_standard_shanghai"]
 
-    def test_includes_duplicates_section(self) -> None:
-        sub_queries = ["q1"]
-        results = [[_make_candidate_node("a1b2c3d4", "content", 0.9)]]
+    def test_deduplicates_chunks_across_slots(self) -> None:
+        slot_ids = ["lodging_standard_shanghai", "overlimit_policy"]
+        slot_questions = ["上海住宿标准？", "超标如何处理？"]
+        node = _make_candidate_node("a1b2c3d4", "同一段制度内容", 0.92)
+        results = [[node], [node]]
         marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
-            sub_queries,
-            results,
-            marker_map,
+            slot_ids=slot_ids,
+            slot_questions=slot_questions,
+            results=results,
+            marker_map=marker_map,
             start_offset=0,
-            duplicates=["重复的问题"],
         )
 
-        assert "<duplicates_skipped>" in xml
-        assert "重复的问题" in xml
+        assert "<chunks_retrieved>1</chunks_retrieved>" in xml
+        assert len(marker_map) == 1
+        assert marker_map["c0"]["candidate_slots"] == [
+            "lodging_standard_shanghai",
+            "overlimit_policy",
+        ]
 
 
 class TestUpsertAnswerSlots:
@@ -167,77 +179,201 @@ class TestUpsertAnswerSlots:
 
 
 class TestSearchKnowledgeBase:
-    def test_adds_sub_queries_and_placeholders(self) -> None:
+    def test_searches_existing_slot_questions(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock(
-            return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
+            return_value=[_make_candidate_node("a1b2c3d4", "住宿500元/晚", 0.9)]
         )
-
-        dedup_llm = MagicMock()
-
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
-
         state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
+            "answer_slots": {
+                "lodging_standard_shanghai": {
+                    "slot_id": "lodging_standard_shanghai",
+                    "slot_question": "上海出差住宿标准是多少？",
+                    "required": True,
+                    "status": "pending",
+                    "answer": "",
+                    "markers": [],
+                    "sources": [],
+                }
+            },
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 0,
         }
         runtime = _make_fake_runtime(state)
 
         result = asyncio.run(
-            search_fn(sub_queries=["差旅报销上限？"], runtime=runtime)
+            search_fn(slot_ids=["lodging_standard_shanghai"], runtime=runtime)
         )
 
         assert isinstance(result, Command)
-        assert result.update["sub_queries"] == ["差旅报销上限？"]
-        assert result.update["mastered_info"] == ["[待查证]"]
+        retrieval_service.retrieve_async.assert_awaited_once()
+        assert retrieval_service.retrieve_async.await_args.args[0] == "上海出差住宿标准是多少？"
         assert result.update["remaining_searches"] == 2
-        assert "marker_to_chunk_id" in result.update
+        assert result.update["next_marker_index"] == 1
+        assert result.update["marker_to_chunk_id"]["c0"]["candidate_slots"] == [
+            "lodging_standard_shanghai"
+        ]
+        assert "sub_queries" not in result.update
+        assert "mastered_info" not in result.update
         msgs = result.update["messages"]
         assert len(msgs) == 1
         assert "<search_results>" in msgs[0].content
+        assert "<candidate_slots>" in msgs[0].content
 
-    def test_skips_duplicate_sub_queries(self) -> None:
+    def test_rejects_unknown_slot_id(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock()
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        runtime = _make_fake_runtime({"answer_slots": {}, "remaining_searches": 3})
+
+        result = asyncio.run(search_fn(slot_ids=["missing_slot"], runtime=runtime))
+
+        retrieval_service.retrieve_async.assert_not_called()
+        assert "未知 slot_id" in result.update["messages"][0].content
+
+    def test_empty_slot_ids_returns_zero_chunk_xml(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock()
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {},
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 3,
+            "next_marker_index": 5,
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = asyncio.run(search_fn(slot_ids=[], runtime=runtime))
+
+        retrieval_service.retrieve_async.assert_not_called()
+        assert result.update["remaining_searches"] == 2
+        assert result.update["next_marker_index"] == 5
+        assert result.update["marker_to_chunk_id"] == {}
+        assert "<chunks_retrieved>0</chunks_retrieved>" in result.update["messages"][0].content
+
+    def test_remaining_searches_decremented(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock(
             return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
         )
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[0]"))
-
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
-
         state: dict = {
-            "sub_queries": ["差旅报销上限？"],
-            "mastered_info": ["住宿500元/晚"],
+            "answer_slots": {
+                "slot_one": {
+                    "slot_id": "slot_one",
+                    "slot_question": "问题一？",
+                    "required": True,
+                    "status": "pending",
+                    "answer": "",
+                    "markers": [],
+                    "sources": [],
+                }
+            },
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 0,
         }
         runtime = _make_fake_runtime(state)
 
-        result = asyncio.run(
-            search_fn(
-                sub_queries=["差旅报销标准？", "审批人是谁？"],
-                runtime=runtime,
-            )
-        )
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+        assert result.update["remaining_searches"] == 2
 
-        assert isinstance(result, Command)
-        # Only "审批人是谁？" should be added
-        assert len(result.update["sub_queries"]) == 2
-        assert "审批人是谁？" in result.update["sub_queries"]
+        state.update({k: v for k, v in result.update.items() if k != "messages"})
+
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+        assert result.update["remaining_searches"] == 1
+
+    def test_retrieval_zero_results(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(return_value=[])
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {
+                "slot_one": {
+                    "slot_id": "slot_one",
+                    "slot_question": "无结果问题？",
+                    "required": True,
+                    "status": "pending",
+                    "answer": "",
+                    "markers": [],
+                    "sources": [],
+                }
+            },
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 3,
+            "next_marker_index": 0,
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        assert result.update["remaining_searches"] == 2
+        assert result.update["next_marker_index"] == 0
+        assert result.update["marker_to_chunk_id"] == {}
+        assert "<chunks_retrieved>0</chunks_retrieved>" in result.update["messages"][0].content
+
+    def test_retrieval_failure_returns_error_xml(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(
+            side_effect=RuntimeError("connection refused")
+        )
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {
+                "slot_one": {
+                    "slot_id": "slot_one",
+                    "slot_question": "问题？",
+                    "required": True,
+                    "status": "pending",
+                    "answer": "",
+                    "markers": [],
+                    "sources": [],
+                }
+            },
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 3,
+            "next_marker_index": 0,
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        msgs = result.update["messages"]
+        assert len(msgs) == 1
+        assert "<error>" in msgs[0].content
+        assert "connection refused" in msgs[0].content
+        assert result.update["remaining_searches"] == 2
 
 
 class TestWriteAnswer:
@@ -323,153 +459,6 @@ class TestWriteAnswer:
         assert result.update["mastered_info"][0] == "无法回答此问题：知识库无相关内容"
         assert result.update["source_pool"] == []
 
-
-class TestSearchKnowledgeBaseEdgeCases:
-    def test_empty_sub_queries_list(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock()
-
-        dedup_llm = MagicMock()
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(search_fn(sub_queries=[], runtime=runtime))
-        assert isinstance(result, Command)
-        assert result.update["remaining_searches"] == 2
-
-    def test_remaining_searches_decremented(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock(
-            return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
-        )
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[]"))
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(search_fn(sub_queries=["q1"], runtime=runtime))
-        assert result.update["remaining_searches"] == 2
-
-        # Simulate graph applying Command.update to state between calls
-        state.update({k: v for k, v in result.update.items() if k != "messages"})
-        state["remaining_searches"] = result.update["remaining_searches"]
-
-        result = asyncio.run(search_fn(sub_queries=["q2"], runtime=runtime))
-        assert result.update["remaining_searches"] == 1
-
-    def test_all_duplicates_returns_valid_xml(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock()
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[0, 1]"))
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": ["已有问题"],
-            "mastered_info": ["已有答案"],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(
-            search_fn(sub_queries=["重复问题1", "重复问题2"], runtime=runtime)
-        )
-        assert isinstance(result, Command)
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<duplicates_skipped>" in msgs[0].content
-
-    def test_retrieval_zero_results(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock(return_value=[])
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[]"))
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(search_fn(sub_queries=["无结果问题"], runtime=runtime))
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<chunks_retrieved>0</chunks_retrieved>" in msgs[0].content
-
-    def test_retrieval_failure_returns_error_xml(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock(
-            side_effect=RuntimeError("connection refused")
-        )
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[]"))
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(search_fn(sub_queries=["q"], runtime=runtime))
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<error>" in msgs[0].content
-        assert "connection refused" in msgs[0].content
-        assert result.update["remaining_searches"] == 2
 
 
 class TestWriteAnswerEdgeCases:
