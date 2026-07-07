@@ -7,6 +7,8 @@ from knowflow.agentic_rag.models import (
     KnowFlowAgentState,
     SlotMemoryCard,
     WriteRejections,
+    _merge_answer_slots,
+    _merge_write_rejections,
     _replace_marker_dicts,
 )
 
@@ -130,6 +132,31 @@ class TestSlotStateFields:
     def test_marker_map_empty_update_replaces_left(self) -> None:
         left = {"c0": {"chunk_id": "doc_1"}}
         assert _replace_marker_dicts(left, {}) == {}
+
+    def test_answer_slot_updates_overwrite_same_slot(self) -> None:
+        left = {
+            "lodging": {"status": "pending", "answer": ""},
+            "transport": {"status": "answered", "answer": "实报实销"},
+        }
+        right = {
+            "lodging": {"status": "answered", "answer": "500元/晚"},
+        }
+
+        assert _merge_answer_slots(left, right) == {
+            "lodging": {"status": "answered", "answer": "500元/晚"},
+            "transport": {"status": "answered", "answer": "实报实销"},
+        }
+
+    def test_write_rejections_accumulate_counts(self) -> None:
+        left = {"unknown_marker": 2, "invalid_args": 1}
+        right = {"unknown_marker": 3, "unknown_slot": 1}
+
+        merged = _merge_write_rejections(left, right)
+
+        assert merged["unknown_marker"] == 5
+        assert merged["invalid_args"] == 1
+        assert merged["unknown_slot"] == 1
+        assert merged["candidate_slot_mismatch"] == 0
 
 
 class TestFinalAnswer:
