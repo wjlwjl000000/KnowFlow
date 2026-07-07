@@ -1,0 +1,555 @@
+# Agentic RAG 槽位驱动修复设计
+
+Status: Proposed
+Last Updated: 2026-07-07
+Owner: KnowFlow
+
+## 1. 背景
+
+近期 Agentic RAG 评估结果显示：相较 Runtime RAG，Agentic RAG 只在
+`non_llm_context_recall` 上小幅领先，其余指标下降。结合失败样本与 trace，
+问题不主要在底层检索器，而在 Agentic 工作流缺少稳定的问题理解中间表示。
+
+典型现象：
+
+- 已召回 golden chunk，但最终回答扩展到用户未问的邻近流程，导致 factual correctness 下降。
+- 首轮检索原始问题后，agent 直接 search/write/final，没有继续拆分用户问题中的关键约束。
+- 用户显式条件（如职级、地点、本人审批限制）未形成必须回答的检索目标。
+- `write_answer` 依赖数字 index，trace 中出现过传入不存在 index 的幻觉。
+- 当前 `write_answer` 返回完整草稿记忆，虽然有利于循环推理，但多次 write 会放大上下文压力。
+
+## 2. 目标
+
+本设计目标是修复 Agentic RAG 的问题理解、证据写入和终止判断：
+
+1. 让 agent 在检索前显式规划“答案槽位”，防止首轮检索后过早收敛。
+2. 用稳定 `slot_id` 替代脆弱数字 index，降低 write 参数幻觉。
+3. 沿用当前扁平 XML 检索结果与 chunk 全局去重设计，避免重复 chunk 增加上下文。
+4. 保留 batch write，但 write 不再返回完整草稿记忆，改为按需读取。
+5. 明确 slot memory card 的写入尺度，避免清空 search result 后丢失必要事实。
+6. 新增 trace 字段和评估指标，将“没召回”“召回后乱写”“提前终止”区分开。
+
+非目标：
+
+- 不重写 `RetrievalService`、reranker、query rewriter 或索引结构。
+- 不启用 Knowledge Memory 作为本次修复的主要手段。
+- 不改变 Runtime RAG 的行为。
+
+## 3. 现状诊断
+
+### 3.1 失败类型 A：召回正确但回答越界
+
+样本：用户询问“连续 4 小时无法联系”的考勤异常认定和后续处理。
+
+实际 sources 包含 golden chunk，`non_llm_context_recall = 1.00`，但最终答案引入
+远程办公网络故障、突然失联、权限回收、HR/IT 介入等相邻流程。
+
+原因：
+
+- 检索阶段召回了正确证据和相邻证据。
+- write 阶段只靠 prompt 判断“与原问题直接相关”，工具层不校验槽位相关性。
+- final 阶段从 draft memory 合成时缺少“只覆盖用户问题槽位”的结构约束。
+
+### 3.2 失败类型 B：首轮后过早收敛，遗漏关键约束
+
+样本：L3 客户成功经理去上海拜访客户 3 天，问住宿标准和超标怎么办。
+
+期望答案需要三个证据槽位：
+
+- 上海是一线城市，住宿标准 500 元/晚。
+- 住宿超标原则上个人承担；客户指定地点、会务酒店、极端天气等可附说明并由部门负责人审批。
+- L3-L4 可审批团队内低风险流程，但不可审批本人申请；本人申请至少需要直属主管或制度指定角色确认。
+
+实际 agent 只回答了住宿标准和超标处理，漏掉 L3/本人审批限制。
+用户手工用这些槽位单独检索时可以召回期望 chunk，说明底层检索器具备能力，
+失败来自 agent 未深刻理解问题、未拆出正确检索目标。
+
+### 3.3 失败类型 C：write 参数协议不稳
+
+当前 `write_answer(indexes, answers, markers)` 中：
+
+- `indexes` 是 `sub_queries` 的数字下标。
+- search result XML 返回的是扁平 chunk 列表与 marker。
+- 模型容易把 chunk 序号、答案段落序号或自造序号误当成 `indexes`。
+
+这导致 trace 中出现传入不存在 index 的错误。
+
+## 4. 沿用当前设计
+
+本修复不是推倒重来。以下设计保持或小幅扩展。
+
+### 4.1 沿用 RetrievalService
+
+继续通过 `RetrievalService.retrieve_async()` 检索。
+
+保持：
+
+- hybrid / vector / bm25 / reranker 策略不变。
+- query rewriter 接入方式不变。
+- `CandidateNode` contract 不变。
+- Runtime RAG 不受影响。
+
+### 4.2 沿用扁平 XML search result
+
+当前 `_build_search_results_xml()` 已经采用扁平结构：
+
+- 多个 query 并发检索。
+- chunk 按 content 全局去重。
+- 每个 chunk 只出现一次。
+- 每个 chunk 带唯一 marker。
+- chunk 内记录命中它的 query 列表。
+
+这个设计是对的，继续保留。不要改成“按 slot 分组重复返回 chunk”，否则相同 chunk
+会在多个 slot 下重复出现，增加上下文压力。
+
+### 4.3 沿用 marker 引用机制
+
+继续让 agent 在 write 阶段通过 marker 引用证据，而不是暴露真实 chunk_id。
+
+保留：
+
+- marker 是 agent 可见的短标识。
+- `marker_to_chunk_id` 是系统内部映射。
+- `source_pool` 继续从 marker 解析后沉淀真实引用。
+- search result 在 write 后被清理，避免 raw chunk 长期留在上下文里。
+
+需要修正：
+
+- marker 应使用单调递增 `next_marker_index` 或等价机制，不能只用 `len(existing_queries)` 生成。
+- `marker_to_chunk_id` 清空必须真的清空当前 active evidence map，不能被 reducer 保留旧 marker。
+
+### 4.4 沿用 batch write 思路
+
+继续支持一次写入多个答案，避免多次 write 反复返回草稿记忆造成上下文膨胀。
+
+但参数从数字 index 改为稳定 `slot_id`，并且 write 不返回完整草稿记忆。
+
+## 5. 需要重设计的部分
+
+### 5.1 新增答案槽位规划
+
+新增 `answer_slots` 作为 agent 状态的一等对象。每个 slot 表示最终回答中必须覆盖的一个信息需求。
+
+示例：
+
+```text
+slot_id: lodging_standard_shanghai
+slot_question: 上海出差住宿标准是多少？
+required: true
+search_query: 上海 出差 住宿标准
+status: pending
+```
+
+`slot_id` 是稳定业务标识，不是数字下标。命名规则：
+
+- 小写英文、数字、下划线。
+- 来自用户问题的语义，不来自检索结果。
+- 同一请求内唯一。
+- 优先表达答案职责，如 `role_self_approval_constraint`，不要使用 `slot_1`。
+
+### 5.2 新增槽位规划工具
+
+工具签名使用 primitive aligned arrays，避免模型输出 class 作为 tool args。
+
+```python
+upsert_answer_slots(
+    slot_ids: list[str],
+    slot_questions: list[str],
+    required: list[bool],
+    search_queries: list[str],
+)
+```
+
+职责：
+
+- 在任何检索前创建或更新 answer slots。
+- 校验四个数组长度一致。
+- 校验 `slot_id` 格式和唯一性。
+- 将新 slot 状态设为 `pending`。
+- 返回紧凑确认，不返回完整草稿：
+
+```text
+已规划 3 个槽位：3 required, 0 optional, 3 pending。
+```
+
+规则：
+
+- 用户显式问到的条件必须建 required slot。
+- 用户身份、地点、职级、金额、时间、审批关系等约束如果会影响答案，也必须建 required slot。
+- optional slot 只用于解释性补充，不得阻塞 final。
+
+### 5.3 改造 search_knowledge_base 参数，但保留扁平返回
+
+新签名：
+
+```python
+search_knowledge_base(
+    slot_ids: list[str],
+    queries: list[str],
+)
+```
+
+约束：
+
+- `len(slot_ids) == len(queries)`。
+- 每个 `slot_id` 必须已存在。
+- 一个 query 对应一个 slot。
+- 工具内部继续并发检索、全局去重、生成 marker。
+
+返回仍然是扁平 XML，但 `<querys>` 升级为 `<candidate_slots>`：
+
+```xml
+<search_results>
+  <chunks_retrieved>3</chunks_retrieved>
+  <chunk marker="c0" doc_id="..." title="差旅与报销制度" score="0.92">
+    <candidate_slots>
+      <slot id="lodging_standard_shanghai">
+        <query>上海出差住宿标准是多少？</query>
+      </slot>
+      <slot id="overlimit_policy">
+        <query>住宿超标怎么办？</query>
+      </slot>
+    </candidate_slots>
+    chunk 原文...
+  </chunk>
+</search_results>
+```
+
+`candidate_slots` 的语义：
+
+- 表示“该 chunk 被哪些 slot query 召回”。
+- 不表示 chunk 内容已经被确认能支撑该 slot。
+- write 时仍由模型判断证据是否真实支撑答案。
+- 工具层可用它拒绝明显错配，例如 marker 完全不在当前 slot 的候选列表中。
+
+如果需要保留用户原始问题作为全局检索 query，应先创建 optional slot
+`global_context`。严格 marker 校验允许两类证据写入某个 required slot：
+
+- marker 的 `candidate_slots` 包含目标 `slot_id`。
+- marker 的 `candidate_slots` 包含 `global_context`，且模型在 slot memory card 中只提取与目标 slot 直接相关的事实。
+
+`global_context` 不能作为 final answer 的独立回答槽位，也不能绕过 required slot 的覆盖检查。
+
+内部 marker map 扩展为：
+
+```python
+marker_to_chunk_id["c0"] = {
+    "chunk_id": "...",
+    "content": "...",
+    "title": "...",
+    "source_path": "...",
+    "candidate_slots": ["lodging_standard_shanghai", "overlimit_policy"],
+}
+```
+
+### 5.4 改造 write 为 slot batch write
+
+新签名：
+
+```python
+write_slot_answers(
+    slot_ids: list[str],
+    statuses: list[str],
+    answers: list[str],
+    markers: list[list[str]],
+)
+```
+
+`statuses` 只允许：
+
+- `answered`
+- `unanswerable`
+
+写入规则：
+
+- `answered` 必须有至少一个有效 marker。
+- `unanswerable` 可以没有 marker，但 `answer` 必须说明具体原因。
+- 每个 `slot_id` 必须存在。
+- 每个 marker 必须来自当前 active evidence map。
+- 如果启用严格校验，marker 的 `candidate_slots` 必须包含对应 `slot_id`。
+- 工具原子化：任一数组长度不一致、slot 不存在、marker 不存在或状态非法，则整批拒绝写入。
+
+返回只给短确认，不返回完整草稿：
+
+```text
+已写入 2 个槽位；required pending=1；active search results 已清理。
+```
+
+write 后继续清理 raw search ToolMessage，保留当前的上下文控制思路。
+
+### 5.5 新增 read_slot_memory 工具
+
+把“读取草稿记忆”独立成 tool，按需读取。
+
+```python
+read_slot_memory(mode: str)
+```
+
+`mode` 允许：
+
+- `status`：只返回 slot_id、required、status、是否有 sources，用于判断是否继续检索。
+- `full`：返回所有 slot memory card，用于中途分析缺口。
+- `final`：返回 required slots 的完整 memory card，并设置 `final_memory_read = true`。
+
+示例：
+
+```xml
+<slot_memory mode="status">
+  <slot id="lodging_standard_shanghai" required="true" status="answered" sources="1" />
+  <slot id="overlimit_policy" required="true" status="answered" sources="2" />
+  <slot id="role_self_approval_constraint" required="true" status="pending" sources="0" />
+</slot_memory>
+```
+
+final 前规则：
+
+- agent 必须调用 `read_slot_memory("final")`。
+- final answer 只能从 final slot memory 合成。
+- 不允许直接从 raw search result 或未写入 slot memory 的 chunk 合成最终回答。
+
+### 5.6 Slot memory card 尺度
+
+由于 write 后会清空 raw search result，`answers` 不能写得过短。每个 slot answer 是
+slot memory card，必须足够支撑最终回答。
+
+保留内容：
+
+- 数字阈值，如 `500 元/晚`、`24 小时内`。
+- 适用条件，如 `未请假且连续 4 小时无法联系`。
+- 角色和审批人，如 `部门负责人审批`、`本人申请不得本人审批`。
+- 例外条件，如 `客户指定地点、会务酒店、极端天气`。
+- 限制项或禁止项，如 `不能承诺财务一定通过`。
+- 与用户显式条件相关的制度优先级。
+
+删除内容：
+
+- 检索过程描述。
+- 与原问题无关的邻近流程。
+- 重复表述。
+- 未被 marker 支撑的推测。
+
+长度建议：
+
+- 简单事实 slot：80-180 字。
+- 流程或例外 slot：180-450 字。
+- 硬上限：600 字。
+
+示例：
+
+```text
+slot_id = role_self_approval_constraint
+answer = "L3-L4 员工可审批团队内低风险流程，但不可审批本人申请。审批原则要求本人申请不得本人审批，任何申请至少需要直属主管或制度指定角色确认；财务类申请以差旅制度为准。"
+markers = ["c4", "c5"]
+```
+
+## 6. 新工作流
+
+```text
+User question
+  ↓
+upsert_answer_slots
+  ↓
+search_knowledge_base(slot_ids, queries)
+  ↓
+write_slot_answers
+  ↓
+read_slot_memory(status)
+  ├─ required slot 仍 pending → 对 pending slot 继续 search/write
+  └─ required slots 全部 answered 或 unanswerable
+       ↓
+read_slot_memory(final)
+       ↓
+Final answer
+```
+
+关键收敛规则：
+
+- 未规划 slot，不得检索。
+- 未完成 required slots，不得 final。
+- 首轮检索不能只依赖原始问题；必须覆盖 required slots 的 search queries。
+- 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
+- final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
+
+## 7. 上下文预算
+
+为避免“原始问题 + 所有槽位同时搜索”导致上下文过大，采用薄检索、厚写入。
+
+默认预算：
+
+- required slots <= 3：每个 slot top 2；如使用原始问题补充检索，则通过 optional `global_context` top 2，全局最多 8 个 chunk。
+- required slots > 3：先检索最关键的 3 个 required slots；读取 status 后再检索剩余 pending slots。
+- 单次 search result 全局 chunk 上限：8-10。
+- write 后清理 raw search results。
+- slot memory card 承担压缩后的长期上下文职责。
+
+## 8. 终止与服务层校验
+
+Prompt 规则不足以完全防止模型提前 final，因此服务层需要增加后置健康检查。
+
+Agent 返回后，`AgenticRAGService.ask()` 检查：
+
+- 是否存在 `answer_slots`。
+- 是否还有 required slot 为 `pending`。
+- 是否调用过 `read_slot_memory("final")`。
+- final answer 是否有 sources，但 sources 是否来自写入过的 slot memory。
+
+若发现 early final：
+
+- 记录 `early_final_count`。
+- 不沉淀 Knowledge Memory。
+- 返回保守结果：已回答槽位照常输出，pending required slots 进入 `unanswerable`，说明尚未找到足够证据。
+
+这不是理想最终状态，但可以防止“带着缺失槽位给出看似完整答案”。
+
+## 9. Evaluation 与 Trace
+
+### 9.1 修正评估适配
+
+当前 agentic evaluation 只使用 `answerable`，会丢掉 `unanswerable`。
+
+修复：
+
+- `AgenticTaskOutput.answer` 应包含 `answerable` 和非空 `unanswerable`。
+- `sources` 继续来自写入过的 slot sources。
+- 保留 `cache_hit_rate`。
+
+### 9.2 新增 trace 字段
+
+每次 agentic run 输出：
+
+```text
+planned_slots
+slot_search_queries
+slot_status_before_final
+invalid_write_attempts
+unknown_slot_write_attempts
+unknown_marker_write_attempts
+early_final_count
+final_memory_read
+candidate_slot_mismatch_count
+```
+
+### 9.3 新增诊断指标
+
+```text
+slot_coverage_rate
+required_slot_answered_rate
+invalid_write_count
+early_final_count
+source_precision_by_slot
+```
+
+这些指标用于把失败原因拆开：
+
+- 检索没召回。
+- 召回了但没写入正确 slot。
+- 写入了但 final 越界。
+- 未完成 required slots 就提前 final。
+
+## 10. 示例
+
+### 10.1 连续 4 小时无法联系
+
+规划槽位：
+
+```text
+attendance_exception_definition
+attendance_employee_followup
+manager_followup_boundary
+```
+
+期望行为：
+
+- 回答“未请假且连续 4 小时无法联系会被标记为考勤异常”。
+- 回答“当日通过团队沟通工具说明原因，24 小时内补交请假或异常说明”。
+- 不引入突然离职、权限回收、HR/IT 失联处理，除非用户明确问到员工持续失联或交接风险。
+
+### 10.2 L3 上海出差住宿超标
+
+规划槽位：
+
+```text
+lodging_standard_shanghai
+overlimit_policy
+role_self_approval_constraint
+```
+
+期望行为：
+
+- 召回差旅住宿标准。
+- 召回超标审批和例外条件。
+- 召回 L3-L4 不可审批本人申请、本人申请不得本人审批。
+- 最终回答说明：L3 身份不改变住宿标准；也不能审批本人超标申请。
+
+## 11. 文件影响
+
+需要重设计或修改：
+
+| 文件 | 变更 |
+|---|---|
+| `src/knowflow/agentic_rag/models.py` | 增加 AnswerSlot / slot memory 状态字段；修正 marker map 清空语义 |
+| `src/knowflow/agentic_rag/tools.py` | 新增 upsert_answer_slots、read_slot_memory；改造 search_knowledge_base 和 write_slot_answers |
+| `src/knowflow/agentic_rag/service.py` | 注册新 tools；增加 final 后置健康检查；补充 trace 输出 |
+| `configs/prompts/agentic_system.md` | 改为槽位规划、slot search、slot write、按需读取草稿的工作流说明 |
+| `src/knowflow/evaluation/experiment.py` | 合并 answerable/unanswerable；输出新增 trace 字段时保持兼容 |
+| `src/knowflow/evaluation/models.py` | 如需持久化 trace，扩展 AgenticTaskOutput |
+| `tests/unit/agentic_rag/` | 更新 tool、model、service 单元测试 |
+| `tests/integration/` | 增加两条失败样本回归 |
+
+保持不变：
+
+| 文件或模块 | 原因 |
+|---|---|
+| `src/knowflow/retrieval/` | 检索能力已能覆盖失败样本，问题在 agent workflow |
+| `src/knowflow/runtime/` | Runtime RAG 是对照管线，不参与本次修复 |
+| `src/knowflow/indexing/` | chunk 与索引结构无需调整 |
+| Knowledge Memory 默认配置 | 当前评估中已关闭，不作为本次修复核心 |
+
+## 12. 验证计划
+
+单元测试：
+
+1. `upsert_answer_slots` 拒绝长度不一致、重复 slot_id、非法 slot_id。
+2. `search_knowledge_base` 拒绝不存在 slot_id。
+3. `search_knowledge_base` 返回扁平去重 XML，并在 chunk 中写入 `candidate_slots`。
+4. `write_slot_answers` 拒绝未知 slot、未知 marker、长度不一致、answered 无 marker。
+5. `write_slot_answers` 成功后不返回完整草稿记忆，并清理 raw search ToolMessage。
+6. `read_slot_memory(status/full/final)` 返回不同粒度内容，并在 final 模式设置状态。
+7. marker 生成不跨轮冲突，清空 active marker map 后旧 marker 不可再写入。
+
+集成测试：
+
+1. “连续 4 小时无法联系”样本：召回正确证据后，不得引入突然离职、权限回收等无关流程。
+2. “L3 上海出差住宿超标”样本：必须覆盖住宿标准、超标处理、本人不可审批三个 required slots。
+3. 构造无关召回样本：相邻政策被召回但不能写入无对应 slot 的 final answer。
+4. 构造 early final 样本：pending required slot 存在时，服务层不得沉淀 Knowledge Memory，并将缺口写入 `unanswerable`。
+
+评估验证：
+
+- 对比修复前后 agentic RAG 的 factual correctness、faithfulness、non-LLM context recall。
+- 新增 slot coverage 统计，确认失败样本从“没拆槽位”变成“槽位已覆盖”。
+- 确认 cache hit rate 不因草稿读取工具显著恶化。
+
+## 13. 设计取舍
+
+选择槽位驱动，而不是继续强化 prompt：
+
+- prompt-only 改动快，但无法阻止不存在 index、提前 final 和证据错配。
+- slot_id + tool 校验能把自由推理约束成可观测、可测试的状态机。
+
+保留 batch write，而不是单槽位 write：
+
+- 单槽位 write 更简单，但每次 write 如果返回草稿，会造成上下文膨胀。
+- batch write 配合独立 `read_slot_memory`，能减少 tool message 噪声。
+
+保留扁平 XML，而不是按 slot 分组返回：
+
+- 当前扁平 XML 已经能全局去重。
+- 按 slot 分组会重复 chunk，增加上下文压力。
+- `candidate_slots` 能保留 slot 可解释性，同时不重复原文。
+
+把 slot memory answer 写厚一点：
+
+- raw search result 会被清理。
+- final answer 只能依赖 slot memory。
+- 因此 slot memory card 必须保留足够事实，而不是一句短摘要。
