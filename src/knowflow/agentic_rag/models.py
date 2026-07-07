@@ -50,16 +50,6 @@ def _merge_mastered_info(left: list[str], right: list[str]) -> list[str]:
     return result
 
 
-def _merge_marker_dicts(left: dict[str, dict], right: dict[str, dict]) -> dict[str, dict]:
-    """Merge marker dicts.  If right is empty, write_answer cleared it — keep
-    left (accumulated markers from concurrent searches).  Otherwise merge."""
-    if not right:
-        return left
-    if not left:
-        return right
-    return {**left, **right}
-
-
 def _merge_answer_slots(left: dict[str, dict], right: dict[str, dict]) -> dict[str, dict]:
     result = dict(left or {})
     result.update(right or {})
