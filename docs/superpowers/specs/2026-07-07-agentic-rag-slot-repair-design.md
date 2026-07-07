@@ -160,6 +160,72 @@ status: pending
 
 工具签名使用 primitive aligned arrays，避免模型输出 class 作为 tool args。
 
+#### ToolRuntime 注入约束
+
+本节展示的 tool 签名均为 **agent-facing 参数**，不包含 `runtime`。
+
+实现时，每个需要读写 agent state 的 tool 函数应在 Python 签名中保留
+`runtime` 参数，例如：
+
+```python
+def upsert_answer_slots(
+    slot_ids: list[str],
+    slot_questions: list[str],
+    required: list[bool],
+    runtime: Any,
+) -> Command:
+    ...
+```
+
+约束：
+
+- `runtime` 由 LangGraph 根据 tool 签名自动注入 `ToolRuntime`。
+- agent 调用 tool 时不得、也不需要传入 `runtime`。
+- `runtime` 不属于 agent-facing args，不应出现在 prompt 的参数示例中。
+- tool 文档应明确：“`runtime` 参数由系统自动注入，调用时无需也不应传入。”
+- 所有对 `answer_slots`、slot memory、active evidence map、`source_pool`、`remaining_searches`
+  的读写都通过 `runtime.state` 完成。
+- 不要为了让 agent 传 state 而把 state 序列化成普通 tool 参数。
+
+#### Tool docstring 要求
+
+每个 tool 的 docstring 必须面向 agent 写清楚调用契约。docstring 不是普通代码注释，
+它会影响模型如何选择和填写 tool args。
+
+每个 docstring 必须包含：
+
+- 工具职责：这个 tool 何时调用、解决哪一步问题。
+- agent-facing 参数：只列 agent 可以传入的参数，不把 `runtime` 写成可传参数。
+- `runtime` 注入说明：明确 `runtime` 由系统自动注入，调用时无需也不应传入。
+- 状态副作用：说明会读写哪些 state 字段，例如 `answer_slots`、slot memory、active evidence map、`source_pool`、`remaining_searches`。
+- 返回内容：说明返回的是紧凑确认、扁平 XML、slot memory，还是错误提示。
+- 失败处理：说明 slot 不存在、marker 不存在、数组长度不一致等错误会被拒绝。
+- 禁止事项：例如不得传关键词列表冒充 `slot_question`，不得传不存在 marker，不得在 final 前跳过 `read_slot_memory("final")`。
+
+推荐 docstring 格式：
+
+```python
+def search_knowledge_base(slot_ids: list[str], runtime: Any) -> Command:
+    """Search the knowledge base for planned answer slots.
+
+    Agent-facing args:
+    - slot_ids: Existing answer slot ids to search. Each slot id must have
+      been created by upsert_answer_slots. Do not pass raw queries here; the
+      tool reads each slot_question from agent state.
+
+    Runtime:
+    - runtime is injected by LangGraph. Do not provide it in the tool call.
+
+    State effects:
+    - Reads answer_slots from runtime.state.
+    - Writes active evidence marker mapping and decrements remaining_searches.
+
+    Returns:
+    - A flat, globally deduplicated <search_results> XML. Each chunk has one
+      marker and a <candidate_slots> section.
+    """
+```
+
 ```python
 upsert_answer_slots(
     slot_ids: list[str],
@@ -587,6 +653,8 @@ role_self_approval_constraint
 6. `read_slot_memory(status/full/final)` 返回不同粒度内容，并在 final 模式设置状态。
 7. marker 生成不跨轮冲突，清空 active marker map 后旧 marker 不可再写入。
 8. BM25 rewrite prompt 示例覆盖关键槽位约束，且输出不包含解释性文本。
+9. 需要读写 state 的 tools 在 Python 签名中接收 `runtime`，但 agent-facing 参数和 prompt 示例不暴露 `runtime`。
+10. 每个 tool docstring 明确 agent-facing args、runtime 注入、state 副作用、返回格式、失败处理和禁止事项。
 
 集成测试：
 
