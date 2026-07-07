@@ -36,8 +36,14 @@ def agentic_rag_task(
     """Call AgenticRAGService.ask() and return a structured result for evaluation."""
     result = asyncio.run(service.ask(example["user_input"]))
 
-    stats = service.last_cache_stats
-    hit_rate = (stats["cache_hit_rate"] / 100) if stats else None
+    answer_parts = [result.answerable] if result.answerable else []
+    if result.unanswerable:
+        answer_parts.append(result.unanswerable)
+
+    cache_stats = getattr(service, "last_cache_stats", None) or {}
+    if not isinstance(cache_stats, dict):
+        cache_stats = {}
+    hit_rate = cache_stats.get("cache_hit_rate")
 
     ans_preview = result.answerable[:100] if result.answerable else ""
     sources_n = len(result.sources or [])
@@ -51,7 +57,7 @@ def agentic_rag_task(
     )
 
     return AgenticTaskOutput(
-        answer=result.answerable,
+        answer="\n".join(answer_parts),
         sources=result.sources,
         cache_hit_rate=hit_rate,
     ).model_dump(mode="json")
