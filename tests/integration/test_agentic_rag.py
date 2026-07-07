@@ -98,7 +98,7 @@ def test_slot_tool_flow_four_hours_writes_only_relevant_attendance_evidence() ->
             _candidate(
                 "aaa00002",
                 "离职流程",
-                "员工突然离职或失联时，主管应联系 HR 和 IT 服务部并回收权限。",
+                "员工突然离职时，HR 和 IT 服务部负责交接和权限回收。",
             ),
         ]
     )
@@ -145,6 +145,7 @@ def test_slot_tool_flow_four_hours_writes_only_relevant_attendance_evidence() ->
     assert "HR 和 IT 服务部" not in final_memory
     assert "权限回收" not in final_memory
     assert "突然离职" not in final_memory
+    assert "交接" not in final_memory
 
 
 def test_slot_tool_flow_l3_shanghai_lodging_covers_self_approval_slot() -> None:
