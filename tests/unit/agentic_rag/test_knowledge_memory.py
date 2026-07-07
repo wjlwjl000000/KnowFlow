@@ -33,11 +33,15 @@ def tmp_persist_dir() -> Path:
 
 @pytest.fixture
 def service(tmp_persist_dir) -> KnowledgeMemoryService:
-    return KnowledgeMemoryService(
+    svc = KnowledgeMemoryService(
         persist_dir=str(tmp_persist_dir),
         embed_fn=_make_embed_fn(),
         similarity_threshold=0.80,
     )
+    try:
+        yield svc
+    finally:
+        svc.close()
 
 
 class TestKnowledgeMemoryService:

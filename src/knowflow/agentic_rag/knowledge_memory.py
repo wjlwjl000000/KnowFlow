@@ -26,6 +26,10 @@ class KnowledgeMemoryService:
         self._similarity_threshold = similarity_threshold
         self._collection = self._get_or_create_collection()
 
+    def close(self) -> None:
+        """Release Chroma resources held by the persistent client."""
+        self._client.close()
+
     def _get_or_create_collection(self):
         try:
             return self._client.get_collection(self.COLLECTION_NAME)
