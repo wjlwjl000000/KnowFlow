@@ -142,6 +142,42 @@ class TestUpsertAnswerSlots:
         assert "长度不一致" in result.update["messages"][0].content
         assert "answer_slots" not in result.update
 
+    def test_preserves_existing_answer_state_on_reupsert(self) -> None:
+        tool = make_upsert_answer_slots()
+        existing_markers = ["c0"]
+        existing_sources = [{"chunk_id": "doc_1", "content": "原文"}]
+        runtime = _make_fake_runtime({
+            "answer_slots": {
+                "lodging_standard_shanghai": {
+                    "slot_id": "lodging_standard_shanghai",
+                    "slot_question": "旧问题？",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "上海住宿标准为 500 元/晚。",
+                    "markers": existing_markers,
+                    "sources": existing_sources,
+                }
+            }
+        })
+
+        result = tool(
+            slot_ids=["lodging_standard_shanghai"],
+            slot_questions=["新问题？"],
+            required=[False],
+            runtime=runtime,
+        )
+
+        slot = result.update["answer_slots"]["lodging_standard_shanghai"]
+        assert slot["slot_question"] == "新问题？"
+        assert slot["required"] is False
+        assert slot["status"] == "answered"
+        assert slot["answer"] == "上海住宿标准为 500 元/晚。"
+        assert slot["markers"] == ["c0"]
+        assert slot["sources"] == [{"chunk_id": "doc_1", "content": "原文"}]
+        assert slot["markers"] is not existing_markers
+        assert slot["sources"] is not existing_sources
+        assert slot["sources"][0] is not existing_sources[0]
+
     def test_rejects_invalid_slot_id(self) -> None:
         tool = make_upsert_answer_slots()
         runtime = _make_fake_runtime({"answer_slots": {}})

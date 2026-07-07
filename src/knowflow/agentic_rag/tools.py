@@ -171,7 +171,7 @@ def make_upsert_answer_slots():
             slot_ids: Stable lowercase ids using letters, digits, and underscores.
             slot_questions: Natural-language questions used for retrieval.
             required: Whether each slot blocks final answer completion.
-            runtime: Injected by LangGraph. Do not supply this from the agent/tool caller.
+            runtime: Injected by LangGraph/ToolRuntime. Do not supply this from the agent/tool caller.
         """
         if not (len(slot_ids) == len(slot_questions) == len(required)):
             return Command(update={
@@ -185,6 +185,7 @@ def make_upsert_answer_slots():
                 "messages": _tool_message("错误: slot_id 不能重复。", runtime),
             })
 
+        existing = dict(runtime.state.get("answer_slots", {}) or {})
         slots: dict[str, dict] = {}
         for slot_id, question, is_required in zip(slot_ids, slot_questions, required):
             if not _SLOT_ID_RE.match(slot_id):
@@ -198,14 +199,15 @@ def make_upsert_answer_slots():
                     ),
                 })
 
+            previous = existing.get(slot_id, {})
             slot = AnswerSlot(
                 slot_id=slot_id,
                 slot_question=question,
                 required=bool(is_required),
-                status="pending",
-                answer="",
-                markers=[],
-                sources=[],
+                status=previous.get("status", "pending"),
+                answer=previous.get("answer", ""),
+                markers=list(previous.get("markers", [])),
+                sources=[dict(source) for source in previous.get("sources", [])],
             )
             slots[slot_id] = slot.model_dump()
 
