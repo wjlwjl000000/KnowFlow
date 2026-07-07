@@ -7,8 +7,12 @@ from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 
-from knowflow.agentic_rag.models import AnswerSlot
-from knowflow.agentic_rag.prompts import format_draft_memory, get_exit_prompt
+from knowflow.agentic_rag.models import AnswerSlot, SlotMemoryCard
+from knowflow.agentic_rag.prompts import (
+    format_draft_memory,
+    format_slot_memory_xml,
+    get_exit_prompt,
+)
 from knowflow.contracts.retrieval import CandidateNode
 
 
@@ -82,6 +86,180 @@ _SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
     return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
+
+
+def _rejection_delta(key: str) -> dict[str, int]:
+    return {key: 1}
+
+
+def _normalize_marker(marker: Any) -> str:
+    value = str(marker).strip().strip("[]").strip()
+    if value.startswith("c"):
+        return value
+    return f"c{value}"
+
+
+def _source_from_marker_entry(entry: dict) -> dict:
+    return {
+        "chunk_id": entry.get("chunk_id", ""),
+        "content": entry.get("content", ""),
+        "title": entry.get("title", ""),
+        "source_path": entry.get("source_path", ""),
+    }
+
+
+def make_write_slot_answers():
+    """Factory: create the write_slot_answers tool function."""
+
+    def write_slot_answers(
+        slot_ids: list[str],
+        statuses: list[str],
+        answers: list[str],
+        markers: list[list[str]],
+        runtime: Any,
+    ) -> Command:
+        """Write one or more answer slot memory cards.
+
+        Args:
+            slot_ids: Existing answer slot ids to write.
+            statuses: Per-slot status, either "answered" or "unanswerable".
+            answers: Per-slot answer text.
+            markers: Per-slot evidence markers from the latest search results.
+            runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
+                must not supply this argument.
+        """
+        if not (len(slot_ids) == len(statuses) == len(answers) == len(markers)):
+            return Command(update={
+                "write_rejections": _rejection_delta("invalid_args"),
+                "messages": _tool_message(
+                    "Error: slot_ids, statuses, answers, and markers must have equal lengths.",
+                    runtime,
+                ),
+            })
+
+        slots = dict(runtime.state.get("answer_slots", {}) or {})
+        marker_map = dict(runtime.state.get("marker_to_chunk_id", {}) or {})
+        existing_source_pool = list(runtime.state.get("source_pool", []) or [])
+        allowed_statuses = {"answered", "unanswerable"}
+
+        normalized_batches: list[list[str]] = []
+        for slot_id, status, marker_list in zip(slot_ids, statuses, markers):
+            if slot_id not in slots:
+                return Command(update={
+                    "write_rejections": _rejection_delta("unknown_slot"),
+                    "messages": _tool_message(f"Error: unknown slot_id: {slot_id}", runtime),
+                })
+            if status not in allowed_statuses:
+                return Command(update={
+                    "write_rejections": _rejection_delta("invalid_args"),
+                    "messages": _tool_message(f"Error: invalid status for slot_id={slot_id}.", runtime),
+                })
+
+            normalized_markers = [_normalize_marker(marker) for marker in marker_list]
+            if status == "answered" and not normalized_markers:
+                return Command(update={
+                    "write_rejections": _rejection_delta("invalid_args"),
+                    "messages": _tool_message(
+                        f"Error: answered slot_id={slot_id} requires at least one marker.",
+                        runtime,
+                    ),
+                })
+
+            for marker in normalized_markers:
+                if marker not in marker_map:
+                    return Command(update={
+                        "write_rejections": _rejection_delta("unknown_marker"),
+                        "messages": _tool_message(f"Error: unknown marker: {marker}", runtime),
+                    })
+                candidate_slots = list(marker_map[marker].get("candidate_slots", []) or [])
+                if slot_id not in candidate_slots:
+                    return Command(update={
+                        "write_rejections": _rejection_delta("candidate_slot_mismatch"),
+                        "messages": _tool_message(
+                            f"Error: marker {marker} is not evidence for slot_id={slot_id}.",
+                            runtime,
+                        ),
+                    })
+            normalized_batches.append(normalized_markers)
+
+        updated_slots: dict[str, dict] = {}
+        new_source_pool: list[dict] = []
+        seen_sources = {
+            item.get("content") or item.get("chunk_id")
+            for item in existing_source_pool
+            if item.get("content") or item.get("chunk_id")
+        }
+
+        for slot_id, status, answer, normalized_markers in zip(
+            slot_ids,
+            statuses,
+            answers,
+            normalized_batches,
+        ):
+            slot = dict(slots[slot_id])
+            slot_sources = [_source_from_marker_entry(marker_map[marker]) for marker in normalized_markers]
+            card = SlotMemoryCard(
+                slot_id=slot_id,
+                status=status,
+                answer=str(answer).strip(),
+                markers=normalized_markers,
+                sources=slot_sources,
+            )
+            slot.update(card.model_dump(exclude={"slot_id"}))
+            updated_slots[slot_id] = slot
+
+            for source in slot_sources:
+                key = source.get("content") or source.get("chunk_id")
+                if key and key not in seen_sources:
+                    seen_sources.add(key)
+                    new_source_pool.append(source)
+
+        return Command(update={
+            "answer_slots": updated_slots,
+            "source_pool": new_source_pool,
+            "marker_to_chunk_id": {},
+            "messages": _tool_message(
+                f"Wrote {len(updated_slots)} answer slot(s). Search marker map cleared.",
+                runtime,
+            ),
+        })
+
+    return write_slot_answers
+
+
+def make_read_slot_memory():
+    """Factory: create the read_slot_memory tool function."""
+
+    def read_slot_memory(mode: str, runtime: Any) -> Command:
+        """Read answer slot memory as XML.
+
+        Args:
+            mode: One of "status", "full", or "final".
+            runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
+                must not supply this argument.
+        """
+        if mode not in {"status", "full", "final"}:
+            return Command(update={
+                "messages": _tool_message(
+                    "Error: mode must be one of status, full, or final.",
+                    runtime,
+                ),
+            })
+
+        update: dict[str, Any] = {
+            "messages": _tool_message(
+                format_slot_memory_xml(
+                    dict(runtime.state.get("answer_slots", {}) or {}),
+                    mode=mode,
+                ),
+                runtime,
+            )
+        }
+        if mode == "final":
+            update["final_memory_read"] = True
+        return Command(update=update)
+
+    return read_slot_memory
 
 
 def make_upsert_answer_slots():

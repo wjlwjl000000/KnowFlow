@@ -3,6 +3,7 @@ import pytest
 from knowflow.agentic_rag.prompts import (
     format_draft_memory,
     format_memories_xml,
+    format_slot_memory_xml,
     get_exit_prompt,
     load_static_prompt,
 )
@@ -101,3 +102,79 @@ class TestFormatMemoriesXML:
         assert result.count("<memory ") == 2
         assert 'similarity="0.92"' in result
         assert 'similarity="0.88"' in result
+
+
+class TestFormatSlotMemoryXML:
+    def test_status_mode_formats_compact_slots(self) -> None:
+        result = format_slot_memory_xml(
+            {
+                "slot_one": {
+                    "slot_id": "slot_one",
+                    "slot_question": "Question?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Answer",
+                    "markers": ["c0"],
+                    "sources": [{"chunk_id": "doc_1"}],
+                }
+            },
+            mode="status",
+        )
+
+        assert result == (
+            '<slot_memory mode="status">\n'
+            '  <slot id="slot_one" required="true" status="answered" sources="1" />\n'
+            "</slot_memory>"
+        )
+
+    def test_full_mode_escapes_xml_values(self) -> None:
+        result = format_slot_memory_xml(
+            {
+                "policy_slot": {
+                    "slot_id": "policy_slot",
+                    "slot_question": "Use <policy> & approval?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Need manager <approval> & receipt.",
+                    "markers": ["c0", "c1"],
+                    "sources": [],
+                }
+            },
+            mode="full",
+        )
+
+        assert 'mode="full"' in result
+        assert "<question>Use &lt;policy&gt; &amp; approval?</question>" in result
+        assert "<answer>Need manager &lt;approval&gt; &amp; receipt.</answer>" in result
+        assert "<marker>c0</marker>" in result
+        assert "<marker>c1</marker>" in result
+
+    def test_final_mode_excludes_non_required_slots(self) -> None:
+        result = format_slot_memory_xml(
+            {
+                "required_slot": {
+                    "slot_id": "required_slot",
+                    "slot_question": "Required?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Required answer",
+                    "markers": ["c0"],
+                    "sources": [],
+                },
+                "optional_slot": {
+                    "slot_id": "optional_slot",
+                    "slot_question": "Optional?",
+                    "required": False,
+                    "status": "answered",
+                    "answer": "Optional answer",
+                    "markers": ["c1"],
+                    "sources": [],
+                },
+            },
+            mode="final",
+        )
+
+        assert 'id="required_slot"' in result
+        assert "Required answer" in result
+        assert 'id="optional_slot"' not in result
+        assert "Optional answer" not in result

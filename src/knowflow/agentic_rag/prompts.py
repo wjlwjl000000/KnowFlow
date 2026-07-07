@@ -1,4 +1,5 @@
 from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
 
 
 PROMPTS_DIR = Path(__file__).parent.parent.parent.parent / "configs" / "prompts"
@@ -42,6 +43,47 @@ def format_draft_memory(
     lines.append("")
     lines.append("</draft_memory>")
     return "\n".join(lines)
+
+
+def format_slot_memory_xml(answer_slots: dict[str, dict], mode: str) -> str:
+    """Format answer slot memory for agent review."""
+    if mode not in {"status", "full", "final"}:
+        raise ValueError(f"Unsupported slot memory mode: {mode}")
+
+    parts = [f"<slot_memory mode={quoteattr(mode)}>"]
+    slots = sorted((answer_slots or {}).items())
+    if mode == "final":
+        slots = [
+            (slot_id, slot)
+            for slot_id, slot in slots
+            if bool(slot.get("required", True))
+        ]
+
+    for slot_id, slot in slots:
+        required = "true" if bool(slot.get("required", True)) else "false"
+        status = str(slot.get("status", "pending"))
+        sources_count = len(slot.get("sources", []) or [])
+        if mode == "status":
+            parts.append(
+                f"  <slot id={quoteattr(slot_id)} required={quoteattr(required)} "
+                f"status={quoteattr(status)} sources={quoteattr(str(sources_count))} />"
+            )
+            continue
+
+        parts.append(
+            f"  <slot id={quoteattr(slot_id)} required={quoteattr(required)} "
+            f"status={quoteattr(status)} sources={quoteattr(str(sources_count))}>"
+        )
+        parts.append(f"    <question>{escape(str(slot.get('slot_question', '')))}</question>")
+        parts.append(f"    <answer>{escape(str(slot.get('answer', '')))}</answer>")
+        parts.append("    <markers>")
+        for marker in slot.get("markers", []) or []:
+            parts.append(f"      <marker>{escape(str(marker))}</marker>")
+        parts.append("    </markers>")
+        parts.append("  </slot>")
+
+    parts.append("</slot_memory>")
+    return "\n".join(parts)
 
 
 def format_memories_xml(memories: list[dict]) -> str:
