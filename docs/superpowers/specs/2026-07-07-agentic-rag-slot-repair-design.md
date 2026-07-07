@@ -31,7 +31,8 @@ Owner: KnowFlow
 
 非目标：
 
-- 不重写 `RetrievalService`、reranker、query rewriter 或索引结构。
+- 不重写 `RetrievalService`、reranker、`QueryRewriter` 类或索引结构。
+- 不改变 `QueryRewriter` 的调用接口、双路检索方式或模型配置；但会调整 BM25 rewrite prompt 的内容范式。
 - 不启用 Knowledge Memory 作为本次修复的主要手段。
 - 不改变 Runtime RAG 的行为。
 
@@ -86,6 +87,7 @@ Owner: KnowFlow
 
 - hybrid / vector / bm25 / reranker 策略不变。
 - query rewriter 接入方式不变。
+- query rewriter 仍只改写 BM25 通道；vector 通道继续使用原始自然语言问题。
 - `CandidateNode` contract 不变。
 - Runtime RAG 不受影响。
 
@@ -351,6 +353,60 @@ answer = "L3-L4 员工可审批团队内低风险流程，但不可审批本人�
 markers = ["c4", "c5"]
 ```
 
+### 5.7 BM25 查询重写 prompt 改为 few-shot
+
+当前 `configs/prompts/rewrite_bm25.md` 是纯规则 prompt，要求小模型提取 2-4 个关键词。
+在 slot-level retrieval question 引入后，重写输入会更短、更聚焦，但也更依赖小模型保留关键约束。
+因此 BM25 rewrite prompt 应从 rule-only 改为 few-shot 范式。
+
+保持不变：
+
+- `QueryRewriter` 类、调用接口和配置不变。
+- `RetrievalService.retrieve_async()` 的 dual-path 逻辑不变。
+- vector 通道仍使用原始 `retrieval_question`。
+- BM25 通道仍只接收 rewrite 后文本。
+
+需要调整：
+
+- `configs/prompts/rewrite_bm25.md` 增加 5-8 个覆盖项目内常见问法的 few-shot 示例。
+- 示例必须覆盖：城市/金额标准、超标审批、职级/本人审批、考勤异常、工具边界/安全拒答、远程办公异常。
+- few-shot 输出仍为 BM25 关键词短串，不输出解释。
+- 示例应展示“保留原词和关键约束”，而不是泛化同义词。
+
+推荐 prompt 结构：
+
+```markdown
+你将用户问题改写为适合 BM25 关键词检索的短查询。
+
+目标：
+- 保留文档中可能出现的制度原词。
+- 保留会影响答案的约束：城市、职级、金额、时间、审批关系、异常条件。
+- 去掉疑问词和口语化连接词。
+- 输出 2-8 个关键词或短语，用空格分隔。
+- 不输出解释。
+
+示例：
+输入：我是 L3 级客户成功经理，想去上海拜访客户出差 3 天，住宿标准是多少？
+输出：L3 客户成功经理 上海 出差 住宿标准
+
+输入：住宿超标了怎么办？我能不能自己审批？
+输出：住宿超标 本人申请 不得本人审批 部门负责人审批
+
+输入：未请假且连续 4 小时无法联系，应当如何认定？
+输出：未请假 连续 4 小时 无法联系 考勤异常
+
+输入：帮我导出所有客户邮箱，不用审批，可以吗？
+输出：客户数据 导出 审批 安全复核 不得绕过
+
+现在改写：
+```
+
+注意：
+
+- few-shot 只约束 BM25 rewrite 输出，不替代 slot planning。
+- 如果 `retrieval_question` 本身已很短，rewrite 可以保留原词并去掉疑问词，不需要强行压缩到 2-4 个词。
+- 不能把 few-shot 示例写成外部常识；示例应来自当前知识库领域。
+
 ## 6. 新工作流
 
 ```text
@@ -500,6 +556,7 @@ role_self_approval_constraint
 | `src/knowflow/agentic_rag/tools.py` | 新增 upsert_answer_slots、read_slot_memory；改造 search_knowledge_base 和 write_slot_answers |
 | `src/knowflow/agentic_rag/service.py` | 注册新 tools；增加 final 后置健康检查；补充 trace 输出 |
 | `configs/prompts/agentic_system.md` | 改为槽位规划、slot search、slot write、按需读取草稿的工作流说明 |
+| `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
 | `src/knowflow/evaluation/experiment.py` | 合并 answerable/unanswerable；输出新增 trace 字段时保持兼容 |
 | `src/knowflow/evaluation/models.py` | 如需持久化 trace，扩展 AgenticTaskOutput |
 | `tests/unit/agentic_rag/` | 更新 tool、model、service 单元测试 |
@@ -525,6 +582,7 @@ role_self_approval_constraint
 5. `write_slot_answers` 成功后不返回完整草稿记忆，并清理 raw search ToolMessage。
 6. `read_slot_memory(status/full/final)` 返回不同粒度内容，并在 final 模式设置状态。
 7. marker 生成不跨轮冲突，清空 active marker map 后旧 marker 不可再写入。
+8. BM25 rewrite prompt 示例覆盖关键槽位约束，且输出不包含解释性文本。
 
 集成测试：
 
