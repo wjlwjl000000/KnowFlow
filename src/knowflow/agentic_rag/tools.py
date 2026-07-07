@@ -5,6 +5,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
+from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
 from knowflow.agentic_rag.models import AnswerSlot, SlotMemoryCard
@@ -88,6 +89,12 @@ def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
     return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
 
 
+def _append_exit_prompt_if_exhausted(content: str, remaining_searches: int) -> str:
+    if remaining_searches <= 0:
+        return f"{content}\n\n{get_exit_prompt()}"
+    return content
+
+
 def _rejection_delta(key: str) -> dict[str, int]:
     return {key: 1}
 
@@ -116,7 +123,7 @@ def make_write_slot_answers():
         statuses: list[str],
         answers: list[str],
         markers: list[list[str]],
-        runtime: Any,
+        runtime: ToolRuntime,
     ) -> Command:
         """Write one or more answer slot memory cards.
 
@@ -214,14 +221,16 @@ def make_write_slot_answers():
                     seen_sources.add(key)
                     new_source_pool.append(source)
 
+        content = _append_exit_prompt_if_exhausted(
+            f"Wrote {len(updated_slots)} answer slot(s). Search marker map cleared.",
+            int(runtime.state.get("remaining_searches", 1)),
+        )
+
         return Command(update={
             "answer_slots": updated_slots,
             "source_pool": new_source_pool,
             "marker_to_chunk_id": {},
-            "messages": _tool_message(
-                f"Wrote {len(updated_slots)} answer slot(s). Search marker map cleared.",
-                runtime,
-            ),
+            "messages": _tool_message(content, runtime),
         })
 
     return write_slot_answers
@@ -230,7 +239,7 @@ def make_write_slot_answers():
 def make_read_slot_memory():
     """Factory: create the read_slot_memory tool function."""
 
-    def read_slot_memory(mode: str, runtime: Any) -> Command:
+    def read_slot_memory(mode: str, runtime: ToolRuntime) -> Command:
         """Read answer slot memory as XML.
 
         Args:
@@ -269,7 +278,7 @@ def make_upsert_answer_slots():
         slot_ids: list[str],
         slot_questions: list[str],
         required: list[bool],
-        runtime: Any,
+        runtime: ToolRuntime,
     ) -> Command:
         """Plan answer slots before searching.
 
@@ -337,7 +346,7 @@ def make_search_knowledge_base(
 
     async def search_knowledge_base(
         slot_ids: list[str],
-        runtime: Any,
+        runtime: ToolRuntime,
     ) -> Command:
         """Search the knowledge base for existing answer slots.
 
@@ -352,6 +361,22 @@ def make_search_knowledge_base(
         remaining = int(state.get("remaining_searches", 0))
         new_remaining = max(0, remaining - 1)
         start_offset = int(state.get("next_marker_index", 0))
+
+        if remaining <= 0:
+            content = _append_exit_prompt_if_exhausted(
+                (
+                    "<search_results>\n"
+                    "  <error>检索轮数已达上限，禁止继续调用 search_knowledge_base。</error>\n"
+                    "</search_results>"
+                ),
+                0,
+            )
+            return Command(update={
+                "remaining_searches": 0,
+                "marker_to_chunk_id": {},
+                "next_marker_index": start_offset,
+                "messages": _tool_message(content, runtime),
+            })
 
         unknown_slot_ids = [slot_id for slot_id in slot_ids if slot_id not in slots]
         if unknown_slot_ids:
@@ -376,7 +401,10 @@ def make_search_knowledge_base(
                 "remaining_searches": new_remaining,
                 "marker_to_chunk_id": marker_map,
                 "next_marker_index": start_offset,
-                "messages": _tool_message(xml, runtime),
+                "messages": _tool_message(
+                    _append_exit_prompt_if_exhausted(xml, new_remaining),
+                    runtime,
+                ),
             })
 
         try:
@@ -397,11 +425,12 @@ def make_search_knowledge_base(
                 "marker_to_chunk_id": {},
                 "next_marker_index": start_offset,
                 "messages": _tool_message(
-                    (
+                    _append_exit_prompt_if_exhausted(
                         "<search_results>\n"
                         f"  <error>检索失败: {escape(str(e))}</error>\n"
                         "  <hint>请稍后重试，或将相关 slot 标注为无法回答。</hint>\n"
-                        "</search_results>"
+                        "</search_results>",
+                        new_remaining,
                     ),
                     runtime,
                 ),
@@ -421,7 +450,10 @@ def make_search_knowledge_base(
             "remaining_searches": new_remaining,
             "marker_to_chunk_id": marker_map,
             "next_marker_index": start_offset + len(marker_map),
-            "messages": _tool_message(xml, runtime),
+            "messages": _tool_message(
+                _append_exit_prompt_if_exhausted(xml, new_remaining),
+                runtime,
+            ),
         })
 
     return search_knowledge_base

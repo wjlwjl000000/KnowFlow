@@ -3,6 +3,7 @@ from datetime import date
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from langchain.tools import tool as create_tool
 from langgraph.types import Command
 
 from knowflow.agentic_rag.tools import (
@@ -59,6 +60,25 @@ def _slot(slot_id: str, required: bool = True) -> dict:
         "markers": [],
         "sources": [],
     }
+
+
+class TestToolSchemas:
+    def test_runtime_is_injected_not_agent_facing(self) -> None:
+        tools = [
+            make_upsert_answer_slots(),
+            make_search_knowledge_base(
+                retrieval_service=MagicMock(),
+                dedup_llm=MagicMock(),
+                retriever_config=MagicMock(),
+            ),
+            make_write_slot_answers(),
+            make_read_slot_memory(),
+        ]
+
+        for tool_fn in tools:
+            schema = create_tool(tool_fn).tool_call_schema.model_json_schema()
+            assert "runtime" not in schema.get("properties", {})
+            assert "runtime" not in schema.get("required", [])
 
 
 class TestBuildSearchResultsXML:
@@ -348,6 +368,34 @@ class TestSearchKnowledgeBase:
         assert result.update["marker_to_chunk_id"] == {}
         assert result.update["next_marker_index"] == 0
 
+    def test_rejects_search_after_remaining_searches_exhausted(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(
+            return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
+        )
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 0,
+            "next_marker_index": 0,
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        retrieval_service.retrieve_async.assert_not_called()
+        assert result.update["remaining_searches"] == 0
+        assert result.update["marker_to_chunk_id"] == {}
+        assert result.update["next_marker_index"] == 0
+        assert "<exit_prompt>" in result.update["messages"][0].content
+        assert "不得再调用 search_knowledge_base" in result.update["messages"][0].content
+
 
 class TestWriteSlotAnswers:
     def test_writes_answered_slot_and_sources(self) -> None:
@@ -391,6 +439,35 @@ class TestWriteSlotAnswers:
         assert result.update["source_pool"] == slot["sources"]
         assert result.update["marker_to_chunk_id"] == {}
         assert "<slot_memory" not in result.update["messages"][0].content
+
+    def test_includes_exit_prompt_when_search_budget_exhausted(self) -> None:
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Answer text",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                    "candidate_slots": ["slot_one"],
+                }
+            },
+            "remaining_searches": 0,
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=["Answer"],
+            markers=[["c0"]],
+            runtime=runtime,
+        )
+
+        assert "<exit_prompt>" in result.update["messages"][0].content
+        assert "只允许调用 read_slot_memory(mode=\"final\")" in result.update["messages"][0].content
 
     def test_rejects_unknown_marker_atomically(self) -> None:
         state: dict = {

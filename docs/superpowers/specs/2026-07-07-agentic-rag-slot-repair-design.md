@@ -172,7 +172,7 @@ def upsert_answer_slots(
     slot_ids: list[str],
     slot_questions: list[str],
     required: list[bool],
-    runtime: Any,
+    runtime: ToolRuntime,
 ) -> Command:
     ...
 ```
@@ -205,7 +205,7 @@ def upsert_answer_slots(
 推荐 docstring 格式：
 
 ```python
-def search_knowledge_base(slot_ids: list[str], runtime: Any) -> Command:
+def search_knowledge_base(slot_ids: list[str], runtime: ToolRuntime) -> Command:
     """Search the knowledge base for planned answer slots.
 
     Agent-facing args:
@@ -243,7 +243,7 @@ def upsert_answer_slots(
     slot_ids: list[str],
     slot_questions: list[str],
     required: list[bool],
-    runtime: Any,
+    runtime: ToolRuntime,
 ) -> Command:
     ...
 ```
@@ -290,7 +290,7 @@ Implementation signature:
 ```python
 def search_knowledge_base(
     slot_ids: list[str],
-    runtime: Any,
+    runtime: ToolRuntime,
 ) -> Command:
     ...
 ```
@@ -367,7 +367,7 @@ def write_slot_answers(
     statuses: list[str],
     answers: list[str],
     markers: list[list[str]],
-    runtime: Any,
+    runtime: ToolRuntime,
 ) -> Command:
     ...
 ```
@@ -407,7 +407,7 @@ read_slot_memory(mode: str)
 Implementation signature:
 
 ```python
-def read_slot_memory(mode: str, runtime: Any) -> Command:
+def read_slot_memory(mode: str, runtime: ToolRuntime) -> Command:
     ...
 ```
 

@@ -395,3 +395,62 @@ class TestAgenticRAGService:
         assert "slot_missing" in result.unanswerable
         assert "final slot memory" in result.unanswerable
         mock_km.store.assert_not_called()
+
+    @patch("knowflow.agentic_rag.service.create_agent")
+    @patch("knowflow.agentic_rag.service.ChatOpenAI")
+    def test_ask_blocks_knowledge_memory_when_final_missing_xml_tags(
+        self,
+        mock_chat_openai,
+        mock_create_agent,
+        mock_retrieval_service,
+        mock_llm,
+        agentic_config,
+    ) -> None:
+        mock_agent = MagicMock()
+        mock_agent.ainvoke = AsyncMock(
+            return_value={
+                "messages": [
+                    AIMessage(content="plain final answer without XML tags"),
+                ],
+                "answer_slots": {
+                    "slot_done": _slot(
+                        "slot_done",
+                        "answered",
+                        "plain final answer without XML tags",
+                        [
+                            {
+                                "chunk_id": "doc_1",
+                                "content": "evidence one",
+                                "title": "Policy",
+                            }
+                        ],
+                    ),
+                },
+                "source_pool": [
+                    {"chunk_id": "doc_1", "content": "evidence one", "title": "Policy"},
+                    {"chunk_id": "doc_2", "content": "evidence two", "title": "Policy"},
+                ],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 1,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
+            }
+        )
+        mock_create_agent.return_value = mock_agent
+        mock_km = MagicMock()
+        mock_km.query.return_value = []
+
+        svc = AgenticRAGService(
+            retrieval_service=mock_retrieval_service,
+            llm=mock_llm,
+            config=agentic_config,
+            retriever_config=MagicMock(),
+            knowledge_memory=mock_km,
+        )
+
+        result = asyncio.run(svc.ask("complex question"))
+
+        assert result.answerable == "plain final answer without XML tags"
+        assert "final answer XML" in result.unanswerable
+        mock_km.store.assert_not_called()

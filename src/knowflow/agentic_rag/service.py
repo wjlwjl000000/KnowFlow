@@ -155,8 +155,13 @@ class AgenticRAGService:
 
         # Extract answerable / unanswerable from the agent's final text output.
         # The system prompt instructs the LLM to wrap them in XML tags.
+        structured_final = self._has_structured_final_message(messages)
         final_answer = self._parse_final_message(messages)
-        early_final_blocked = self._apply_final_health_check(final_answer, state)
+        early_final_blocked = self._apply_final_health_check(
+            final_answer,
+            state,
+            structured_final=structured_final,
+        )
         if early_final_blocked:
             state["early_final_blocked"] = True
 
@@ -239,10 +244,16 @@ class AgenticRAGService:
             if slot.get("required", True) and slot.get("status") == "pending"
         ]
 
-    def _apply_final_health_check(self, final_answer: FinalAnswer, state: dict) -> bool:
+    def _apply_final_health_check(
+        self,
+        final_answer: FinalAnswer,
+        state: dict,
+        *,
+        structured_final: bool,
+    ) -> bool:
         pending = self._pending_required_slots(state)
         final_memory_read = bool(state.get("final_memory_read", False))
-        if not pending and final_memory_read:
+        if not pending and final_memory_read and structured_final:
             return False
 
         missing_parts: list[str] = []
@@ -252,6 +263,8 @@ class AgenticRAGService:
             )
         if not final_memory_read:
             missing_parts.append("final 前未读取 final slot memory")
+        if not structured_final:
+            missing_parts.append("final answer XML tags missing")
 
         final_answer.unanswerable = (
             (final_answer.unanswerable + "\n") if final_answer.unanswerable else ""
@@ -366,3 +379,19 @@ class AgenticRAGService:
 
         print("[parse] no parseable AI message found, using default fallback")
         return FinalAnswer(answerable="知识库无法回答此问题")
+
+    @staticmethod
+    def _has_structured_final_message(messages: list) -> bool:
+        """Return whether the last meaningful AI message has final XML tags."""
+        for msg in reversed(messages):
+            content = getattr(msg, "content", None)
+            msg_type = getattr(msg, "type", None)
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if msg_type not in (None, "ai"):
+                continue
+            return bool(
+                _ANSWERABLE_RE.search(content)
+                or _UNANSWERABLE_RE.search(content)
+            )
+        return False
