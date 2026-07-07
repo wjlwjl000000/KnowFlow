@@ -136,7 +136,7 @@ Owner: KnowFlow
 slot_id: lodging_standard_shanghai
 slot_question: 上海出差住宿标准是多少？
 required: true
-search_query: 上海 出差 住宿标准
+retrieval_question: 上海出差时住宿标准是多少？
 status: pending
 ```
 
@@ -156,7 +156,7 @@ upsert_answer_slots(
     slot_ids: list[str],
     slot_questions: list[str],
     required: list[bool],
-    search_queries: list[str],
+    retrieval_questions: list[str],
 )
 ```
 
@@ -166,6 +166,7 @@ upsert_answer_slots(
 - 校验四个数组长度一致。
 - 校验 `slot_id` 格式和唯一性。
 - 将新 slot 状态设为 `pending`。
+- `retrieval_questions` 必须是可直接交给现有检索链路的自然语言问题，不是关键词列表。
 - 返回紧凑确认，不返回完整草稿：
 
 ```text
@@ -178,6 +179,14 @@ upsert_answer_slots(
 - 用户身份、地点、职级、金额、时间、审批关系等约束如果会影响答案，也必须建 required slot。
 - optional slot 只用于解释性补充，不得阻塞 final。
 
+`retrieval_question` 的语义：
+
+- 它是“这个 slot 要拿什么问题去检索”的自然语言表达。
+- 不是 BM25 关键词串，不做手工分词，不预先抽成 `上海 出差 住宿标准` 这类词袋。
+- 必须保留用户原词和关键约束，如城市、职级、时间、申请人与审批关系。
+- 工具会继续调用 `RetrievalService.retrieve_async()`；如果 `QueryRewriter` 启用，BM25 通道仍由现有 query rewriter 改写，vector 通道仍使用原始自然语言问题。
+- Agent 不负责替代 runtime RAG 的查询重写，只负责把用户问题拆成覆盖完整的 slot-level retrieval questions。
+
 ### 5.3 改造 search_knowledge_base 参数，但保留扁平返回
 
 新签名：
@@ -185,15 +194,15 @@ upsert_answer_slots(
 ```python
 search_knowledge_base(
     slot_ids: list[str],
-    queries: list[str],
+    retrieval_questions: list[str],
 )
 ```
 
 约束：
 
-- `len(slot_ids) == len(queries)`。
+- `len(slot_ids) == len(retrieval_questions)`。
 - 每个 `slot_id` 必须已存在。
-- 一个 query 对应一个 slot。
+- 一个 retrieval question 对应一个 slot。
 - 工具内部继续并发检索、全局去重、生成 marker。
 
 返回仍然是扁平 XML，但 `<querys>` 升级为 `<candidate_slots>`：
@@ -204,10 +213,10 @@ search_knowledge_base(
   <chunk marker="c0" doc_id="..." title="差旅与报销制度" score="0.92">
     <candidate_slots>
       <slot id="lodging_standard_shanghai">
-        <query>上海出差住宿标准是多少？</query>
+        <retrieval_question>上海出差时住宿标准是多少？</retrieval_question>
       </slot>
       <slot id="overlimit_policy">
-        <query>住宿超标怎么办？</query>
+        <retrieval_question>住宿超标时如何处理？</retrieval_question>
       </slot>
     </candidate_slots>
     chunk 原文...
@@ -217,7 +226,7 @@ search_knowledge_base(
 
 `candidate_slots` 的语义：
 
-- 表示“该 chunk 被哪些 slot query 召回”。
+- 表示“该 chunk 被哪些 slot retrieval question 召回”。
 - 不表示 chunk 内容已经被确认能支撑该 slot。
 - write 时仍由模型判断证据是否真实支撑答案。
 - 工具层可用它拒绝明显错配，例如 marker 完全不在当前 slot 的候选列表中。
@@ -349,7 +358,7 @@ User question
   ↓
 upsert_answer_slots
   ↓
-search_knowledge_base(slot_ids, queries)
+search_knowledge_base(slot_ids, retrieval_questions)
   ↓
 write_slot_answers
   ↓
@@ -366,7 +375,7 @@ Final answer
 
 - 未规划 slot，不得检索。
 - 未完成 required slots，不得 final。
-- 首轮检索不能只依赖原始问题；必须覆盖 required slots 的 search queries。
+- 首轮检索不能只依赖原始问题；必须覆盖 required slots 的 retrieval questions。
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
 
@@ -419,7 +428,7 @@ Agent 返回后，`AgenticRAGService.ask()` 检查：
 
 ```text
 planned_slots
-slot_search_queries
+slot_retrieval_questions
 slot_status_before_final
 invalid_write_attempts
 unknown_slot_write_attempts
