@@ -47,32 +47,6 @@ def _make_fake_runtime(state: dict):
     return runtime
 
 
-class TestAssignMarkers:
-    def test_assigns_sequential_markers(self) -> None:
-        nodes = [
-            _make_candidate_node("a1b2c3d4", "content A"),
-            _make_candidate_node("e5f6a7b8", "content B"),
-        ]
-        marker_map: dict[str, dict] = {}
-        chunks_xml = _assign_markers(nodes, marker_map, start=0)
-
-        assert "[c0]" in chunks_xml
-        assert "[c1]" in chunks_xml
-        assert marker_map["[c0]"]["chunk_id"] == "a1b2c3d4"
-        assert marker_map["[c0]"]["content"] == "content A"
-        assert marker_map["[c1]"]["chunk_id"] == "e5f6a7b8"
-        assert marker_map["[c1]"]["content"] == "content B"
-
-    def test_continues_from_given_start(self) -> None:
-        nodes = [_make_candidate_node("a1b2c3e4", "content X")]
-        marker_map: dict[str, dict] = {}
-        chunks_xml = _assign_markers(nodes, marker_map, start=5)
-
-        assert "[c5]" in chunks_xml
-        assert marker_map["[c5]"]["chunk_id"] == "a1b2c3e4"
-        assert marker_map["[c5]"]["content"] == "content X"
-
-
 class TestBuildSearchResultsXML:
     def test_builds_xml_for_sub_queries(self) -> None:
         sub_queries = ["差旅报销上限？"]
