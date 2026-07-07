@@ -226,12 +226,26 @@ def search_knowledge_base(slot_ids: list[str], runtime: Any) -> Command:
     """
 ```
 
+Agent-facing call:
+
 ```python
 upsert_answer_slots(
     slot_ids: list[str],
     slot_questions: list[str],
     required: list[bool],
 )
+```
+
+Implementation signature:
+
+```python
+def upsert_answer_slots(
+    slot_ids: list[str],
+    slot_questions: list[str],
+    required: list[bool],
+    runtime: Any,
+) -> Command:
+    ...
 ```
 
 职责：
@@ -263,12 +277,22 @@ upsert_answer_slots(
 
 ### 5.3 改造 search_knowledge_base 参数，但保留扁平返回
 
-新签名：
+Agent-facing call:
 
 ```python
 search_knowledge_base(
     slot_ids: list[str],
 )
+```
+
+Implementation signature:
+
+```python
+def search_knowledge_base(
+    slot_ids: list[str],
+    runtime: Any,
+) -> Command:
+    ...
 ```
 
 约束：
@@ -277,19 +301,16 @@ search_knowledge_base(
 - 工具根据 `slot_id` 从 state 中读取对应 `slot_question`。
 - 工具内部继续按 `slot_question` 并发检索、全局去重、生成 marker。
 
-返回仍然是扁平 XML，但 `<querys>` 升级为 `<candidate_slots>`：
+返回仍然是扁平 XML，但 `<querys>` 升级为 `<candidate_slots>`。
+为降低 token，slot question 放在 `<slot>` 标签属性中：
 
 ```xml
 <search_results>
   <chunks_retrieved>3</chunks_retrieved>
   <chunk marker="c0" doc_id="..." title="差旅与报销制度" score="0.92">
     <candidate_slots>
-      <slot id="lodging_standard_shanghai">
-        <slot_question>上海出差住宿标准是多少？</slot_question>
-      </slot>
-      <slot id="overlimit_policy">
-        <slot_question>住宿超标时如何处理？</slot_question>
-      </slot>
+      <slot id="lodging_standard_shanghai" question="上海出差住宿标准是多少？" />
+      <slot id="overlimit_policy" question="住宿超标时如何处理？" />
     </candidate_slots>
     chunk 原文...
   </chunk>
@@ -303,13 +324,15 @@ search_knowledge_base(
 - write 时仍由模型判断证据是否真实支撑答案。
 - 工具层可用它拒绝明显错配，例如 marker 完全不在当前 slot 的候选列表中。
 
-如果需要保留用户原始问题作为全局检索 query，应先创建 optional slot
-`global_context`。严格 marker 校验允许两类证据写入某个 required slot：
+首轮默认不检索用户原始问题。只检索已规划的 required slots。
+
+如果 slot 规划失败、用户问题无法安全拆解，或 debug 需要保留原始问题作为兜底检索，
+才创建 optional slot `global_context`。严格 marker 校验允许两类证据写入某个 required slot：
 
 - marker 的 `candidate_slots` 包含目标 `slot_id`。
 - marker 的 `candidate_slots` 包含 `global_context`，且模型在 slot memory card 中只提取与目标 slot 直接相关的事实。
 
-`global_context` 不能作为 final answer 的独立回答槽位，也不能绕过 required slot 的覆盖检查。
+`global_context` 不是默认路径，不能作为 final answer 的独立回答槽位，也不能绕过 required slot 的覆盖检查。
 
 内部 marker map 扩展为：
 
@@ -325,7 +348,7 @@ marker_to_chunk_id["c0"] = {
 
 ### 5.4 改造 write 为 slot batch write
 
-新签名：
+Agent-facing call:
 
 ```python
 write_slot_answers(
@@ -334,6 +357,19 @@ write_slot_answers(
     answers: list[str],
     markers: list[list[str]],
 )
+```
+
+Implementation signature:
+
+```python
+def write_slot_answers(
+    slot_ids: list[str],
+    statuses: list[str],
+    answers: list[str],
+    markers: list[list[str]],
+    runtime: Any,
+) -> Command:
+    ...
 ```
 
 `statuses` 只允许：
@@ -362,8 +398,17 @@ write 后继续清理 raw search ToolMessage，保留当前的上下文控制思
 
 把“读取草稿记忆”独立成 tool，按需读取。
 
+Agent-facing call:
+
 ```python
 read_slot_memory(mode: str)
+```
+
+Implementation signature:
+
+```python
+def read_slot_memory(mode: str, runtime: Any) -> Command:
+    ...
 ```
 
 `mode` 允许：
@@ -423,7 +468,90 @@ answer = "L3-L4 员工可审批团队内低风险流程，但不可审批本人�
 markers = ["c4", "c5"]
 ```
 
-### 5.7 BM25 查询重写 prompt 改为 few-shot
+### 5.7 Agentic system prompt 改为 few-shot 槽位工作流
+
+`configs/prompts/agentic_system.md` 也应采用 few-shot 范式，尤其用于稳定问题拆解和
+tool 调用顺序。规则说明仍保留，但核心行为应通过 2-4 个短示例固化。
+
+few-shot 示例必须覆盖：
+
+- 多约束制度问答：地点、职级、本人审批、金额或天数等约束同时出现。
+- 召回正确但容易扩展到邻近流程的问题：例如“连续 4 小时无法联系”只回答考勤异常相关槽位。
+- 工具调用顺序：`upsert_answer_slots` → `search_knowledge_base` → `write_slot_answers` → `read_slot_memory(status/final)` → final。
+- 禁止提前 final：required slot 未完成时继续检索或标注 unanswerable。
+- 禁止把相邻政策写入无对应 slot 的 final answer。
+
+推荐示例结构：
+
+```markdown
+示例：上海出差住宿超标
+用户问题：我是 L3 级客户成功经理，想去上海拜访客户出差 3 天，住宿标准是多少？如果超标了怎么办？
+应规划 slots：
+- lodging_standard_shanghai: 上海出差住宿标准是多少？
+- overlimit_policy: 住宿超标时如何处理？
+- role_self_approval_constraint: L3 员工是否能审批本人超标申请？
+不要规划：
+- generic_expense_process: 费用申请完整流程是什么？
+原因：用户没有问完整报销流程。
+```
+
+```markdown
+示例：连续 4 小时无法联系
+用户问题：团队负责人需要了解连续 4 小时无法联系如何认定以及后续处理。
+应规划 slots：
+- attendance_exception_definition: 连续 4 小时无法联系如何认定为考勤异常？
+- attendance_employee_followup: 员工需要何时说明原因或补交材料？
+- manager_followup_boundary: 团队负责人在考勤制度内应采取哪些处理措施？
+不要规划：
+- sudden_departure_handover: 员工突然离职或失联时如何回收权限？
+原因：这是相邻流程，不是该问题的直接诉求。
+```
+
+### 5.8 Agentic system prompt XML 标签说明
+
+`configs/prompts/agentic_system.md` 必须定义本设计新增或改造的 XML 标签，避免模型误读
+tool 返回内容。
+
+必须说明：
+
+```xml
+<search_results>
+  <chunks_retrieved>N</chunks_retrieved>
+  <chunk marker="c0" doc_id="..." title="..." score="0.92">
+    <candidate_slots>
+      <slot id="slot_id" question="槽位自然语言问题" />
+    </candidate_slots>
+    chunk 原文...
+  </chunk>
+</search_results>
+```
+
+- `<search_results>` 是 `search_knowledge_base` 返回的检索结果。
+- `<chunk>` 是全局去重后的证据块；同一 chunk 只出现一次。
+- `marker` 是写入 slot answer 时引用证据的唯一短标识。
+- `<candidate_slots>` 表示该 chunk 被哪些 slot questions 召回。
+- `<slot id="..." question="..." />` 中 `question` 是该 slot 的自然语言问题，使用属性而非子标签以节省 token。
+- `candidate_slots` 不是事实支持判定；写入前仍需判断 chunk 是否真正支撑对应 slot。
+
+```xml
+<slot_memory mode="status|full|final">
+  <slot id="slot_id" required="true" status="answered" sources="1">
+    <answer>slot memory card</answer>
+  </slot>
+</slot_memory>
+```
+
+- `<slot_memory>` 是 `read_slot_memory` 返回的草稿记忆。
+- `status` 只允许 `pending`、`answered`、`unanswerable`。
+- final answer 只能基于 `read_slot_memory("final")` 返回的 slot memory 合成。
+
+Prompt 中还必须说明：
+
+- agent-facing tool args 不包含 `runtime`。
+- `runtime` 由系统自动注入，agent 不得传入。
+- `write_slot_answers` 不返回完整草稿，需要查看状态时调用 `read_slot_memory`。
+
+### 5.9 BM25 查询重写 prompt 改为 few-shot
 
 当前 `configs/prompts/rewrite_bm25.md` 是纯规则 prompt，要求小模型提取 2-4 个关键词。
 在 slot_question 变成槽位级检索输入后，重写输入会更短、更聚焦，但也更依赖小模型保留关键约束。
@@ -501,18 +629,20 @@ Final answer
 
 - 未规划 slot，不得检索。
 - 未完成 required slots，不得 final。
-- 首轮检索不能只依赖原始问题；必须覆盖 required slots 的 slot questions。
+- 首轮默认不检索原始问题；只检索 required slots 的 slot questions。
+- 原始问题检索仅作为兜底或 debug 路径，通过 optional `global_context` 显式建模。
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
 
 ## 7. 上下文预算
 
-为避免“原始问题 + 所有槽位同时搜索”导致上下文过大，采用薄检索、厚写入。
+为避免所有槽位同时搜索导致上下文过大，采用薄检索、厚写入。
 
 默认预算：
 
-- required slots <= 3：每个 slot top 2；如使用原始问题补充检索，则通过 optional `global_context` top 2，全局最多 8 个 chunk。
+- required slots <= 3：每个 slot top 2，全局最多 8 个 chunk。
 - required slots > 3：先检索最关键的 3 个 required slots；读取 status 后再检索剩余 pending slots。
+- optional `global_context` 不默认启用；仅在 slot 规划失败、问题无法安全拆解或 debug 时使用，top 2。
 - 单次 search result 全局 chunk 上限：8-10。
 - write 后清理 raw search results。
 - slot memory card 承担压缩后的长期上下文职责。
@@ -625,7 +755,7 @@ role_self_approval_constraint
 | `src/knowflow/agentic_rag/models.py` | 增加 AnswerSlot / slot memory 状态字段；修正 marker map 清空语义 |
 | `src/knowflow/agentic_rag/tools.py` | 新增 upsert_answer_slots、read_slot_memory；改造 search_knowledge_base 和 write_slot_answers |
 | `src/knowflow/agentic_rag/service.py` | 注册新 tools；增加 final 后置健康检查；补充 trace 输出 |
-| `configs/prompts/agentic_system.md` | 改为槽位规划、slot search、slot write、按需读取草稿的工作流说明 |
+| `configs/prompts/agentic_system.md` | 改为槽位规划 few-shot、slot search/write/read 工作流说明，并定义新增 XML 标签 |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
 | `src/knowflow/evaluation/experiment.py` | 合并 answerable/unanswerable；输出新增 trace 字段时保持兼容 |
 | `src/knowflow/evaluation/models.py` | 如需持久化 trace，扩展 AgenticTaskOutput |
@@ -655,6 +785,9 @@ role_self_approval_constraint
 8. BM25 rewrite prompt 示例覆盖关键槽位约束，且输出不包含解释性文本。
 9. 需要读写 state 的 tools 在 Python 签名中接收 `runtime`，但 agent-facing 参数和 prompt 示例不暴露 `runtime`。
 10. 每个 tool docstring 明确 agent-facing args、runtime 注入、state 副作用、返回格式、失败处理和禁止事项。
+11. `candidate_slots` 使用 `<slot id="..." question="..." />` 属性式格式，不使用嵌套 `<slot_question>` 子标签。
+12. `configs/prompts/agentic_system.md` 明确定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>` 的语义。
+13. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除和 required slot 未完成不得 final。
 
 集成测试：
 
