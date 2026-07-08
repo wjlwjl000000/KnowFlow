@@ -56,6 +56,11 @@ class TestLoadStaticPrompt:
         assert "保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款" in prompt
         assert "保持 Slot Planning Rules 通用" in prompt
         assert "不要扩展到突然离职、交接、权限回收、IT 账号处理" in prompt
+        assert "answer 只能使用中文逗号，和中文句号。作为标点" in prompt
+        assert "禁止引号，反斜杠，冒号，分号，括号，方括号，尖括号，项目符号，Markdown，XML，JSON 片段" in prompt
+        assert "数字和英文字母可以保留，但符号用中文表达" in prompt
+        assert "多个 chunk 支持同一结论时，markers 引用所有支持 marker" in prompt
+        assert "answer 合并成一句或两句事实，不逐 chunk 罗列" in prompt
 
     def test_final_rules_require_synthesizing_original_question(self) -> None:
         prompt = load_static_prompt()

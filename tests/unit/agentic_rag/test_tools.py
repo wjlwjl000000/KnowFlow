@@ -3,6 +3,7 @@ from datetime import date
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from langchain_core.messages import RemoveMessage, ToolMessage
 from langchain.tools import tool as create_tool
 from langgraph.types import Command
 
@@ -420,7 +421,7 @@ class TestWriteSlotAnswers:
         result = make_write_slot_answers()(
             slot_ids=["lodging_standard_shanghai"],
             statuses=["answered"],
-            answers=[" Shanghai lodging standard is 500 per night. "],
+            answers=[" 上海住宿标准为500元每晚。 "],
             markers=[["[c0]"]],
             runtime=runtime,
         )
@@ -428,7 +429,7 @@ class TestWriteSlotAnswers:
         assert isinstance(result, Command)
         slot = result.update["answer_slots"]["lodging_standard_shanghai"]
         assert slot["status"] == "answered"
-        assert slot["answer"] == "Shanghai lodging standard is 500 per night."
+        assert slot["answer"] == "上海住宿标准为500元每晚。"
         assert slot["markers"] == ["c0"]
         assert slot["sources"] == [
             {
@@ -441,6 +442,75 @@ class TestWriteSlotAnswers:
         assert result.update["source_pool"] == slot["sources"]
         assert result.update["marker_to_chunk_id"] == {}
         assert "<slot_memory" not in result.update["messages"][0].content
+
+    def test_rejects_answer_with_json_unsafe_punctuation(self) -> None:
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Answer text",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                    "candidate_slots": ["slot_one"],
+                }
+            },
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=['需要主管审批，禁止使用"JSON"或A\\B格式。'],
+            markers=[["c0"]],
+            runtime=runtime,
+        )
+
+        assert "answer_slots" not in result.update
+        assert result.update["write_rejections"] == {"invalid_args": 1}
+        assert "只能使用中文逗号，和中文句号。" in result.update["messages"][0].content
+
+    def test_replaces_search_tool_messages_after_successful_write(self) -> None:
+        search_message = ToolMessage(
+            content="<search_results>large evidence payload</search_results>",
+            tool_call_id="search_call_1",
+            name="search_knowledge_base",
+            id="search_msg_1",
+        )
+        state: dict = {
+            "messages": [search_message],
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Answer text",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                    "candidate_slots": ["slot_one"],
+                }
+            },
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=["需要主管审批。"],
+            markers=[["c0"]],
+            runtime=runtime,
+        )
+
+        messages = result.update["messages"]
+        assert isinstance(messages[0], RemoveMessage)
+        assert messages[0].id == "search_msg_1"
+        assert isinstance(messages[1], ToolMessage)
+        assert messages[1].content == "[search results replaced by slot memory]"
+        assert messages[1].name == "search_knowledge_base"
+        assert messages[-1].content == "Wrote 1 answer slot(s). Search marker map cleared."
 
     def test_includes_exit_prompt_when_search_budget_exhausted(self) -> None:
         state: dict = {

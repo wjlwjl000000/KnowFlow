@@ -213,9 +213,9 @@ def test_slot_tool_flow_l3_shanghai_lodging_covers_self_approval_slot() -> None:
         ],
         statuses=["answered", "answered", "answered"],
         answers=[
-            "上海属于一线城市，住宿标准为 500 元/晚。",
-            "住宿超标原则上个人承担；例外需部门负责人审批。",
-            "L3-L4 可审批团队内低风险流程，但不可审批本人申请。",
+            "上海属于一线城市，住宿标准为500元每晚。",
+            "住宿超标原则上个人承担，例外需部门负责人审批。",
+            "L3至L4可审批团队内低风险流程，但不可审批本人申请。",
         ],
         markers=[["c0"], ["c1"], ["c2"]],
         runtime=runtime,
@@ -227,7 +227,7 @@ def test_slot_tool_flow_l3_shanghai_lodging_covers_self_approval_slot() -> None:
     read_result = read(mode="final", runtime=runtime)
     state["final_memory_read"] = read_result.update["final_memory_read"]
     final_memory = read_result.update["messages"][0].content
-    assert "500 元/晚" in final_memory
+    assert "500元每晚" in final_memory
     assert "部门负责人审批" in final_memory
     assert "不可审批本人申请" in final_memory
 

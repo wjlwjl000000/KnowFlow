@@ -577,6 +577,11 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 - 简单事实 slot 写 180-300 字。
 - 流程或例外 slot 写 180-450 字。
 - 硬上限 600 字。
+- 为降低小模型 tool args JSON 解析失败率，`answers` 只能使用中文逗号 `，` 和中文句号 `。` 作为标点。
+- `answers` 禁止引号、反斜杠、冒号、分号、括号、方括号、尖括号、项目符号、Markdown、XML 和 JSON 片段。
+- 数字和英文字母可以保留，但符号用中文表达，例如 `500元每晚`、`24小时内`、`L3至L4`。
+- 多个 chunk 支持同一结论时，`markers` 引用所有支持 marker，`answer` 合并成一句或两句事实，不逐 chunk 罗列。
+- `unanswerable` 的 answer 也要短，例如 `未找到关于审批人的明确证据。`
 - 必须保留数字、时间、适用条件、审批人、例外条件和限制项。
 - 必须删除检索过程、相邻但无关流程、无 marker 支撑的推测。
 
@@ -949,6 +954,7 @@ role_self_approval_constraint
 17. 文档明确检索入口只有 slot；无法拆解的问题必须建成一个 required slot。
 18. Agentic system prompt 明确 final answer 必须回到用户原始问题整合表达，不暴露 slot 结构。
 19. Agentic system prompt 明确 final answer 采用短、准、少发挥风格，不主动计算或补充证据外建议。
+20. Agentic system prompt 和 `write_slot_answers` docstring 明确 answer 标点限制，避免复杂转义字符导致 tool args JSON 解析失败。
 
 集成测试：
 

@@ -1,5 +1,6 @@
 import asyncio
 import re
+import unicodedata
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
@@ -83,10 +84,25 @@ def _build_search_results_xml(
 # ---------------------------------------------------------------------------
 
 _SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_ALLOWED_ANSWER_PUNCTUATION = {"，", "。"}
 
 
 def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
     return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
+
+
+def _invalid_answer_punctuation(answer: str) -> list[str]:
+    invalid: list[str] = []
+    seen: set[str] = set()
+    for char in answer:
+        category = unicodedata.category(char)
+        if char in {"\n", "\r", "\t"} or (
+            category[:1] in {"P", "S"} and char not in _ALLOWED_ANSWER_PUNCTUATION
+        ):
+            if char not in seen:
+                seen.add(char)
+                invalid.append(char)
+    return invalid
 
 
 def _append_exit_prompt_if_exhausted(content: str, remaining_searches: int) -> str:
@@ -130,7 +146,15 @@ def make_write_slot_answers():
         Args:
             slot_ids: Existing answer slot ids to write.
             statuses: Per-slot status, either "answered" or "unanswerable".
-            answers: Per-slot answer text.
+            answers: Per-slot answer text. Each answer must be one plain line.
+                Use only Chinese comma "，" and Chinese period "。" as
+                punctuation. Do not use quotes, backslashes, colons, semicolons,
+                brackets, angle brackets, bullets, Markdown, XML, or JSON-like
+                fragments. Keep digits and English letters when needed, but
+                express symbols in Chinese words, for example "500元每晚",
+                "24小时内", "L3至L4". When multiple chunks support the same
+                conclusion, cite all supporting markers and merge the answer
+                into one or two factual sentences instead of listing chunks.
             markers: Per-slot evidence markers from the latest search results.
             runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
                 must not supply this argument.
@@ -150,7 +174,7 @@ def make_write_slot_answers():
         allowed_statuses = {"answered", "unanswerable"}
 
         normalized_batches: list[list[str]] = []
-        for slot_id, status, marker_list in zip(slot_ids, statuses, markers):
+        for slot_id, status, answer, marker_list in zip(slot_ids, statuses, answers, markers):
             if slot_id not in slots:
                 return Command(update={
                     "write_rejections": _rejection_delta("unknown_slot"),
@@ -168,6 +192,21 @@ def make_write_slot_answers():
                     "write_rejections": _rejection_delta("invalid_args"),
                     "messages": _tool_message(
                         f"Error: answered slot_id={slot_id} requires at least one marker.",
+                        runtime,
+                    ),
+                })
+
+            invalid_chars = _invalid_answer_punctuation(str(answer))
+            if invalid_chars:
+                return Command(update={
+                    "write_rejections": _rejection_delta("invalid_args"),
+                    "messages": _tool_message(
+                        (
+                            f"Error: answer for slot_id={slot_id} "
+                            "只能使用中文逗号，和中文句号。作为标点，"
+                            "禁止引号，反斜杠，冒号，分号，括号，方括号，"
+                            "尖括号，项目符号，Markdown，XML，JSON 片段。"
+                        ),
                         runtime,
                     ),
                 })
@@ -225,12 +264,39 @@ def make_write_slot_answers():
             f"Wrote {len(updated_slots)} answer slot(s). Search marker map cleared.",
             int(runtime.state.get("remaining_searches", 1)),
         )
+        message_updates: list[Any] = []
+        for msg in runtime.state.get("messages", []) or []:
+            msg_content = getattr(msg, "content", "")
+            is_search_message = (
+                isinstance(msg, ToolMessage)
+                and (
+                    getattr(msg, "name", None) == "search_knowledge_base"
+                    or (
+                        isinstance(msg_content, str)
+                        and "<search_results>" in msg_content
+                    )
+                )
+            )
+            if not is_search_message:
+                continue
+
+            message_id = getattr(msg, "id", None)
+            if message_id:
+                message_updates.append(RemoveMessage(id=message_id))
+            message_updates.append(ToolMessage(
+                content="[search results replaced by slot memory]",
+                tool_call_id=msg.tool_call_id,
+                name=getattr(msg, "name", None),
+                id=message_id,
+            ))
+
+        message_updates.append(ToolMessage(content=content, tool_call_id=runtime.tool_call_id))
 
         return Command(update={
             "answer_slots": updated_slots,
             "source_pool": new_source_pool,
             "marker_to_chunk_id": {},
-            "messages": _tool_message(content, runtime),
+            "messages": message_updates,
         })
 
     return write_slot_answers
