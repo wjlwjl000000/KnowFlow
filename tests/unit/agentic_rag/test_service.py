@@ -2,8 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from langchain_core.messages import AIMessage
+
 from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState
 from knowflow.agentic_rag.service import AgenticRAGService
 from knowflow.config import AgenticRAGConfig, KnowledgeMemoryConfig
@@ -21,9 +21,9 @@ def mock_llm() -> MagicMock:
     llm = MagicMock()
     llm.ainvoke = AsyncMock(
         return_value=FinalAnswer(
-            answerable="测试答案",
+            answerable="test answer",
             unanswerable=None,
-            sources=["[测试文档] 测试内容"],
+            sources=["[test doc] test content"],
         )
     )
     return llm
@@ -44,6 +44,23 @@ def agentic_config() -> AgenticRAGConfig:
     )
 
 
+def _slot(
+    slot_id: str,
+    status: str,
+    answer: str = "",
+    sources: list[dict] | None = None,
+) -> dict:
+    return {
+        "slot_id": slot_id,
+        "slot_question": f"{slot_id}?",
+        "required": True,
+        "status": status,
+        "answer": answer,
+        "markers": ["c0"] if sources else [],
+        "sources": sources or [],
+    }
+
+
 class TestAgenticRAGService:
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
@@ -59,18 +76,20 @@ class TestAgenticRAGService:
         mock_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
-                    AIMessage(content="<final_answer>\n<answerable>答案</answerable>\n</final_answer>"),
+                    AIMessage(content="<final_answer>\n<answerable>answer</answerable>\n</final_answer>"),
                 ],
-                "sub_queries": [],
-                "mastered_info": [],
+                "answer_slots": {},
                 "source_pool": [],
                 "marker_to_chunk_id": {},
                 "remaining_searches": 3,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
             }
         )
         mock_create_agent.return_value = mock_agent
 
-        svc = AgenticRAGService(
+        AgenticRAGService(
             retrieval_service=mock_retrieval_service,
             llm=mock_llm,
             config=agentic_config,
@@ -80,13 +99,20 @@ class TestAgenticRAGService:
         mock_create_agent.assert_called_once()
         call_kwargs = mock_create_agent.call_args.kwargs
         assert "tools" in call_kwargs
-        assert len(call_kwargs["tools"]) == 2
+        assert len(call_kwargs["tools"]) == 4
+        tool_names = {tool.__name__ for tool in call_kwargs["tools"]}
+        assert tool_names == {
+            "upsert_answer_slots",
+            "search_knowledge_base",
+            "write_slot_answers",
+            "read_slot_memory",
+        }
         assert call_kwargs["state_schema"] == KnowFlowAgentState
         assert len(call_kwargs["middleware"]) == 1
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
-    def test_ask_passes_remaining_searches_from_config(
+    def test_ask_initializes_slot_state(
         self,
         mock_chat_openai,
         mock_create_agent,
@@ -94,18 +120,19 @@ class TestAgenticRAGService:
         mock_llm,
         agentic_config,
     ) -> None:
-        """ainvoke must initialise remaining_searches = max_rounds."""
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
-                    AIMessage(content="<final_answer>\n<answerable>答案</answerable>\n</final_answer>"),
+                    AIMessage(content="<final_answer>\n<answerable>answer</answerable>\n</final_answer>"),
                 ],
-                "sub_queries": [],
-                "mastered_info": [],
+                "answer_slots": {},
                 "source_pool": [],
                 "marker_to_chunk_id": {},
                 "remaining_searches": 3,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -117,15 +144,28 @@ class TestAgenticRAGService:
             retriever_config=MagicMock(),
         )
 
-        asyncio.run(svc.ask("测试问题"))
+        asyncio.run(svc.ask("test question"))
 
-        call_args = mock_agent.ainvoke.call_args
-        input_dict = call_args[0][0]
+        input_dict = mock_agent.ainvoke.call_args.args[0]
         assert input_dict["remaining_searches"] == agentic_config.max_rounds
+        assert input_dict["answer_slots"] == {}
+        assert input_dict["source_pool"] == []
+        assert input_dict["marker_to_chunk_id"] == {}
+        assert input_dict["next_marker_index"] == 0
+        assert input_dict["final_memory_read"] is False
+        assert input_dict["write_rejections"] == {
+            "invalid_args": 0,
+            "unknown_slot": 0,
+            "unknown_marker": 0,
+            "candidate_slot_mismatch": 0,
+        }
+        assert input_dict["early_final_blocked"] is False
+        assert "sub_queries" not in input_dict
+        assert "mastered_info" not in input_dict
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
-    def test_ask_returns_final_answer(
+    def test_ask_returns_final_answer_with_sources_and_citations(
         self,
         mock_chat_openai,
         mock_create_agent,
@@ -137,13 +177,19 @@ class TestAgenticRAGService:
         mock_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
-                    AIMessage(content="<final_answer>\n<answerable>住宿500元/晚</answerable>\n</final_answer>"),
+                    AIMessage(content="<final_answer>\n<answerable>lodging is 500</answerable>\n</final_answer>"),
                 ],
-                "sub_queries": ["差旅报销上限？"],
-                "mastered_info": ["住宿500元/晚"],
-                "source_pool": [{"chunk_id": "id_abc", "content": "住宿500元/晚", "title": "差旅制度"}],
+                "answer_slots": {
+                    "lodging_standard": _slot("lodging_standard", "answered", "lodging is 500"),
+                },
+                "source_pool": [
+                    {"chunk_id": "id_abc", "content": "lodging is 500", "title": "Travel Policy"},
+                ],
                 "marker_to_chunk_id": {},
                 "remaining_searches": 2,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -155,11 +201,19 @@ class TestAgenticRAGService:
             retriever_config=MagicMock(),
         )
 
-        result = asyncio.run(svc.ask("差旅报销上限是多少？"))
+        result = asyncio.run(svc.ask("travel reimbursement limit?"))
 
         assert isinstance(result, FinalAnswer)
-        assert result.answerable == "住宿500元/晚"
-        assert result.sources == ["住宿500元/晚"]
+        assert result.answerable == "lodging is 500"
+        assert result.sources == ["lodging is 500"]
+        assert result.citations == [
+            {
+                "doc_id": "id_abc",
+                "title": "Travel Policy",
+                "source_path": "",
+                "quote": "lodging is 500",
+            }
+        ]
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
@@ -171,18 +225,19 @@ class TestAgenticRAGService:
         mock_llm,
         agentic_config,
     ) -> None:
-        """Phase 1: without KM, ask() must work without errors."""
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
-                    AIMessage(content="<final_answer>\n<answerable>答案</answerable>\n</final_answer>"),
+                    AIMessage(content="<final_answer>\n<answerable>answer</answerable>\n</final_answer>"),
                 ],
-                "sub_queries": [],
-                "mastered_info": [],
+                "answer_slots": {},
                 "source_pool": [],
                 "marker_to_chunk_id": {},
                 "remaining_searches": 3,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -192,15 +247,14 @@ class TestAgenticRAGService:
             llm=mock_llm,
             config=agentic_config,
             retriever_config=MagicMock(),
-            # knowledge_memory=None (default)
         )
 
-        result = asyncio.run(svc.ask("问题"))
+        result = asyncio.run(svc.ask("question"))
         assert isinstance(result, FinalAnswer)
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
-    def test_ask_precipitates_knowledge_memory_when_enough_sources(
+    def test_ask_precipitates_knowledge_memory_when_final_is_healthy(
         self,
         mock_chat_openai,
         mock_create_agent,
@@ -208,18 +262,25 @@ class TestAgenticRAGService:
         mock_llm,
         agentic_config,
     ) -> None:
-        """Phase 2: with KM injected, store when source_pool >= min_chunk_count."""
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
-                    AIMessage(content="<final_answer>\n<answerable>住宿500元/晚，交通实报实销</answerable>\n</final_answer>"),
+                    AIMessage(content="<final_answer>\n<answerable>lodging is 500 and transit reimburses actuals</answerable>\n</final_answer>"),
                 ],
-                "sub_queries": ["q1", "q2"],
-                "mastered_info": ["答1", "答2"],
-                "source_pool": [{"chunk_id": "id_a", "content": "住宿500元/晚", "title": "制度"}, {"chunk_id": "id_b", "content": "交通实报实销", "title": "制度"}],
+                "answer_slots": {
+                    "lodging_standard": _slot("lodging_standard", "answered", "lodging is 500"),
+                    "transit_policy": _slot("transit_policy", "answered", "transit reimburses actuals"),
+                },
+                "source_pool": [
+                    {"chunk_id": "id_a", "content": "lodging is 500", "title": "Policy"},
+                    {"chunk_id": "id_b", "content": "transit reimburses actuals", "title": "Policy"},
+                ],
                 "marker_to_chunk_id": {},
                 "remaining_searches": 1,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -235,7 +296,7 @@ class TestAgenticRAGService:
             knowledge_memory=mock_km,
         )
 
-        asyncio.run(svc.ask("差旅报销上限是多少？"))
+        asyncio.run(svc.ask("travel reimbursement limit?"))
         mock_km.store.assert_called_once()
 
     @patch("knowflow.agentic_rag.service.create_agent")
@@ -248,18 +309,21 @@ class TestAgenticRAGService:
         mock_llm,
         agentic_config,
     ) -> None:
-        """Phase 2: skip store when source_pool < min_chunk_count."""
         mock_agent = MagicMock()
         mock_agent.ainvoke = AsyncMock(
             return_value={
                 "messages": [
-                    AIMessage(content="<final_answer>\n<answerable>简单答案</answerable>\n</final_answer>"),
+                    AIMessage(content="<final_answer>\n<answerable>short answer</answerable>\n</final_answer>"),
                 ],
-                "sub_queries": ["q1"],
-                "mastered_info": ["答1"],
-                "source_pool": [{"chunk_id": "id_a", "content": "简单答案", "title": "文档"}],
+                "answer_slots": {
+                    "short_slot": _slot("short_slot", "answered", "short answer"),
+                },
+                "source_pool": [{"chunk_id": "id_a", "content": "short answer", "title": "Doc"}],
                 "marker_to_chunk_id": {},
                 "remaining_searches": 2,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
             }
         )
         mock_create_agent.return_value = mock_agent
@@ -275,5 +339,118 @@ class TestAgenticRAGService:
             knowledge_memory=mock_km,
         )
 
-        asyncio.run(svc.ask("简单问题"))
+        asyncio.run(svc.ask("simple question"))
+        mock_km.store.assert_not_called()
+
+    @patch("knowflow.agentic_rag.service.create_agent")
+    @patch("knowflow.agentic_rag.service.ChatOpenAI")
+    def test_ask_blocks_early_final_when_required_slot_pending(
+        self,
+        mock_chat_openai,
+        mock_create_agent,
+        mock_retrieval_service,
+        mock_llm,
+        agentic_config,
+    ) -> None:
+        mock_agent = MagicMock()
+        mock_agent.ainvoke = AsyncMock(
+            return_value={
+                "messages": [
+                    AIMessage(content="<final_answer><answerable>partial answer</answerable></final_answer>"),
+                ],
+                "answer_slots": {
+                    "slot_done": _slot(
+                        "slot_done",
+                        "answered",
+                        "partial answer",
+                        [{"chunk_id": "doc_1", "content": "partial answer", "title": "Policy"}],
+                    ),
+                    "slot_missing": _slot("slot_missing", "pending"),
+                },
+                "source_pool": [
+                    {"chunk_id": "doc_1", "content": "partial answer", "title": "Policy"},
+                    {"chunk_id": "doc_2", "content": "more evidence", "title": "Policy"},
+                ],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 0,
+                "final_memory_read": False,
+                "write_rejections": {},
+                "early_final_blocked": False,
+            }
+        )
+        mock_create_agent.return_value = mock_agent
+        mock_km = MagicMock()
+        mock_km.query.return_value = []
+
+        svc = AgenticRAGService(
+            retrieval_service=mock_retrieval_service,
+            llm=mock_llm,
+            config=agentic_config,
+            retriever_config=MagicMock(),
+            knowledge_memory=mock_km,
+        )
+
+        result = asyncio.run(svc.ask("complex question"))
+
+        assert "slot_missing" in result.unanswerable
+        assert "final slot memory" in result.unanswerable
+        mock_km.store.assert_not_called()
+
+    @patch("knowflow.agentic_rag.service.create_agent")
+    @patch("knowflow.agentic_rag.service.ChatOpenAI")
+    def test_ask_blocks_knowledge_memory_when_final_missing_xml_tags(
+        self,
+        mock_chat_openai,
+        mock_create_agent,
+        mock_retrieval_service,
+        mock_llm,
+        agentic_config,
+    ) -> None:
+        mock_agent = MagicMock()
+        mock_agent.ainvoke = AsyncMock(
+            return_value={
+                "messages": [
+                    AIMessage(content="plain final answer without XML tags"),
+                ],
+                "answer_slots": {
+                    "slot_done": _slot(
+                        "slot_done",
+                        "answered",
+                        "plain final answer without XML tags",
+                        [
+                            {
+                                "chunk_id": "doc_1",
+                                "content": "evidence one",
+                                "title": "Policy",
+                            }
+                        ],
+                    ),
+                },
+                "source_pool": [
+                    {"chunk_id": "doc_1", "content": "evidence one", "title": "Policy"},
+                    {"chunk_id": "doc_2", "content": "evidence two", "title": "Policy"},
+                ],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 1,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
+            }
+        )
+        mock_create_agent.return_value = mock_agent
+        mock_km = MagicMock()
+        mock_km.query.return_value = []
+
+        svc = AgenticRAGService(
+            retrieval_service=mock_retrieval_service,
+            llm=mock_llm,
+            config=agentic_config,
+            retriever_config=MagicMock(),
+            knowledge_memory=mock_km,
+        )
+
+        result = asyncio.run(svc.ask("complex question"))
+
+        assert result.answerable == "plain final answer without XML tags"
+        assert "final answer XML" in result.unanswerable
         mock_km.store.assert_not_called()

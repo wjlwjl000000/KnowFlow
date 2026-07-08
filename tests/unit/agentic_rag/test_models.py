@@ -1,7 +1,16 @@
 import pytest
 from pydantic import ValidationError
 
-from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState
+from knowflow.agentic_rag.models import (
+    AnswerSlot,
+    FinalAnswer,
+    KnowFlowAgentState,
+    SlotMemoryCard,
+    WriteRejections,
+    _merge_answer_slots,
+    _merge_write_rejections,
+    _replace_marker_dicts,
+)
 
 
 class TestKnowFlowAgentState:
@@ -13,6 +22,11 @@ class TestKnowFlowAgentState:
             source_pool=[],
             marker_to_chunk_id={},
             remaining_searches=3,
+            answer_slots={},
+            final_memory_read=False,
+            next_marker_index=0,
+            write_rejections=WriteRejections().model_dump(),
+            early_final_blocked=False,
         )
         assert state["sub_queries"] == []
         assert state["mastered_info"] == []
@@ -33,6 +47,11 @@ class TestKnowFlowAgentState:
                 "[c1]": {"chunk_id": "id_def", "content": "原文B", "title": "标题B"},
             },
             remaining_searches=2,
+            answer_slots={},
+            final_memory_read=False,
+            next_marker_index=0,
+            write_rejections=WriteRejections().model_dump(),
+            early_final_blocked=False,
         )
         assert len(state["sub_queries"]) == 2
         assert state["sub_queries"][0] == "q1"
@@ -49,10 +68,95 @@ class TestKnowFlowAgentState:
             source_pool=[],
             marker_to_chunk_id={},
             remaining_searches=2,
+            answer_slots={},
+            final_memory_read=False,
+            next_marker_index=0,
+            write_rejections=WriteRejections().model_dump(),
+            early_final_blocked=False,
         )
         for i in range(3):
             assert state["sub_queries"][i] is not None
             assert state["mastered_info"][i] is not None
+
+
+class TestAnswerSlot:
+    def test_answer_slot_defaults_to_pending(self) -> None:
+        slot = AnswerSlot(
+            slot_id="lodging_standard_shanghai",
+            slot_question="上海出差住宿标准是多少？",
+            required=True,
+        )
+
+        assert slot.status == "pending"
+        assert slot.answer == ""
+        assert slot.markers == []
+        assert slot.sources == []
+
+    def test_slot_memory_card_keeps_answer_and_sources(self) -> None:
+        card = SlotMemoryCard(
+            slot_id="overlimit_policy",
+            status="answered",
+            answer="住宿超标原则上个人承担，例外需部门负责人审批。",
+            markers=["c0"],
+            sources=[{"chunk_id": "doc_1", "content": "制度原文"}],
+        )
+
+        assert card.status == "answered"
+        assert card.answer == "住宿超标原则上个人承担，例外需部门负责人审批。"
+        assert card.markers == ["c0"]
+        assert card.sources[0]["chunk_id"] == "doc_1"
+
+
+class TestSlotStateFields:
+    def test_slot_state_defaults_are_available(self) -> None:
+        state = KnowFlowAgentState(
+            messages=[],
+            sub_queries=[],
+            mastered_info=[],
+            source_pool=[],
+            marker_to_chunk_id={},
+            remaining_searches=3,
+            answer_slots={},
+            final_memory_read=False,
+            next_marker_index=0,
+            write_rejections=WriteRejections().model_dump(),
+            early_final_blocked=False,
+        )
+
+        assert state["answer_slots"] == {}
+        assert state["final_memory_read"] is False
+        assert state["next_marker_index"] == 0
+        assert state["write_rejections"]["unknown_marker"] == 0
+        assert state["early_final_blocked"] is False
+
+    def test_marker_map_empty_update_replaces_left(self) -> None:
+        left = {"c0": {"chunk_id": "doc_1"}}
+        assert _replace_marker_dicts(left, {}) == {}
+
+    def test_answer_slot_updates_overwrite_same_slot(self) -> None:
+        left = {
+            "lodging": {"status": "pending", "answer": ""},
+            "transport": {"status": "answered", "answer": "实报实销"},
+        }
+        right = {
+            "lodging": {"status": "answered", "answer": "500元/晚"},
+        }
+
+        assert _merge_answer_slots(left, right) == {
+            "lodging": {"status": "answered", "answer": "500元/晚"},
+            "transport": {"status": "answered", "answer": "实报实销"},
+        }
+
+    def test_write_rejections_accumulate_counts(self) -> None:
+        left = {"unknown_marker": 2, "invalid_args": 1}
+        right = {"unknown_marker": 3, "unknown_slot": 1}
+
+        merged = _merge_write_rejections(left, right)
+
+        assert merged["unknown_marker"] == 5
+        assert merged["invalid_args"] == 1
+        assert merged["unknown_slot"] == 1
+        assert merged["candidate_slot_mismatch"] == 0
 
 
 class TestFinalAnswer:

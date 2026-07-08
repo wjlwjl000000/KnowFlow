@@ -1,4 +1,5 @@
 from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
 
 
 PROMPTS_DIR = Path(__file__).parent.parent.parent.parent / "configs" / "prompts"
@@ -8,8 +9,16 @@ _EXIT_PROMPT = """
 
 ## ⚠️ 检索轮数已达上限
 
-你已用完配置允许的最大检索轮数。请**立即**基于当前草稿记忆中的掌握信息，
-生成 FinalAnswer 并结束。**不得再调用任何 tool**。未解决的待查证项在 unanswerable 中如实告知用户。
+检索轮数已达上限，retrieval rounds are exhausted。
+
+从现在起：
+- 不得再调用 search_knowledge_base。
+- 不得新增 answer slots。
+- 不得调用 write_slot_answers 扩展新证据；只能使用已经写入的 slot memory。
+- 不得从 raw search results 生成 final answer。
+- 如果还没有读取 final slot memory，只允许调用 read_slot_memory(mode="final")。
+- 如果已经读取 final slot memory，必须直接从 final slot memory 生成最终回答。
+- 未完成的 required slots 必须写入 <unanswerable>，原因说明为证据不足。
 
 </exit_prompt>"""
 
@@ -42,6 +51,47 @@ def format_draft_memory(
     lines.append("")
     lines.append("</draft_memory>")
     return "\n".join(lines)
+
+
+def format_slot_memory_xml(answer_slots: dict[str, dict], mode: str) -> str:
+    """Format answer slot memory for agent review."""
+    if mode not in {"status", "full", "final"}:
+        raise ValueError(f"Unsupported slot memory mode: {mode}")
+
+    parts = [f"<slot_memory mode={quoteattr(mode)}>"]
+    slots = sorted((answer_slots or {}).items())
+    if mode == "final":
+        slots = [
+            (slot_id, slot)
+            for slot_id, slot in slots
+            if bool(slot.get("required", True))
+        ]
+
+    for slot_id, slot in slots:
+        required = "true" if bool(slot.get("required", True)) else "false"
+        status = str(slot.get("status", "pending"))
+        sources_count = len(slot.get("sources", []) or [])
+        if mode == "status":
+            parts.append(
+                f"  <slot id={quoteattr(slot_id)} required={quoteattr(required)} "
+                f"status={quoteattr(status)} sources={quoteattr(str(sources_count))} />"
+            )
+            continue
+
+        parts.append(
+            f"  <slot id={quoteattr(slot_id)} required={quoteattr(required)} "
+            f"status={quoteattr(status)} sources={quoteattr(str(sources_count))}>"
+        )
+        parts.append(f"    <question>{escape(str(slot.get('slot_question', '')))}</question>")
+        parts.append(f"    <answer>{escape(str(slot.get('answer', '')))}</answer>")
+        parts.append("    <markers>")
+        for marker in slot.get("markers", []) or []:
+            parts.append(f"      <marker>{escape(str(marker))}</marker>")
+        parts.append("    </markers>")
+        parts.append("  </slot>")
+
+    parts.append("</slot_memory>")
+    return "\n".join(parts)
 
 
 def format_memories_xml(memories: list[dict]) -> str:

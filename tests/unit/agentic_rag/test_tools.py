@@ -3,15 +3,16 @@ from datetime import date
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-
-from langchain_core.messages import ToolMessage
+from langchain.tools import tool as create_tool
 from langgraph.types import Command
 
 from knowflow.agentic_rag.tools import (
-    _assign_markers,
     _build_search_results_xml,
+    make_read_slot_memory,
     make_search_knowledge_base,
+    make_upsert_answer_slots,
     make_write_answer,
+    make_write_slot_answers,
 )
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 
@@ -19,7 +20,7 @@ from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 def _make_metadata(**overrides) -> NodeMetadata:
     defaults = {
         "doc_id": "a1b2c3d4",
-        "title": "测试文档",
+        "title": "Test Document",
         "source_path": "/test/doc.md",
         "status": "active",
         "doc_type": "policy",
@@ -31,7 +32,11 @@ def _make_metadata(**overrides) -> NodeMetadata:
     return NodeMetadata(**defaults)
 
 
-def _make_candidate_node(doc_id: str = "a1b2c3d4", content: str = "", score: float = 0.9) -> CandidateNode:
+def _make_candidate_node(
+    doc_id: str = "a1b2c3d4",
+    content: str = "",
+    score: float = 0.9,
+) -> CandidateNode:
     return CandidateNode(
         content=content,
         score=score,
@@ -40,559 +45,605 @@ def _make_candidate_node(doc_id: str = "a1b2c3d4", content: str = "", score: flo
 
 
 def _make_fake_runtime(state: dict):
-    """Simulate LangChain ToolRuntime with state dict."""
     runtime = MagicMock()
     runtime.state = state
     runtime.tool_call_id = "test_call_1"
     return runtime
 
 
-class TestAssignMarkers:
-    def test_assigns_sequential_markers(self) -> None:
-        nodes = [
-            _make_candidate_node("a1b2c3d4", "content A"),
-            _make_candidate_node("e5f6a7b8", "content B"),
+def _slot(slot_id: str, required: bool = True) -> dict:
+    return {
+        "slot_id": slot_id,
+        "slot_question": f"{slot_id}?",
+        "required": required,
+        "status": "pending",
+        "answer": "",
+        "markers": [],
+        "sources": [],
+    }
+
+
+class TestToolSchemas:
+    def test_runtime_is_injected_not_agent_facing(self) -> None:
+        tools = [
+            make_upsert_answer_slots(),
+            make_search_knowledge_base(
+                retrieval_service=MagicMock(),
+                dedup_llm=MagicMock(),
+                retriever_config=MagicMock(),
+            ),
+            make_write_slot_answers(),
+            make_read_slot_memory(),
+            make_write_answer(),
         ]
-        marker_map: dict[str, dict] = {}
-        chunks_xml = _assign_markers(nodes, marker_map, start=0)
 
-        assert "[c0]" in chunks_xml
-        assert "[c1]" in chunks_xml
-        assert marker_map["[c0]"]["chunk_id"] == "a1b2c3d4"
-        assert marker_map["[c0]"]["content"] == "content A"
-        assert marker_map["[c1]"]["chunk_id"] == "e5f6a7b8"
-        assert marker_map["[c1]"]["content"] == "content B"
-
-    def test_continues_from_given_start(self) -> None:
-        nodes = [_make_candidate_node("a1b2c3e4", "content X")]
-        marker_map: dict[str, dict] = {}
-        chunks_xml = _assign_markers(nodes, marker_map, start=5)
-
-        assert "[c5]" in chunks_xml
-        assert marker_map["[c5]"]["chunk_id"] == "a1b2c3e4"
-        assert marker_map["[c5]"]["content"] == "content X"
+        for tool_fn in tools:
+            schema = create_tool(tool_fn).tool_call_schema.model_json_schema()
+            assert "runtime" not in schema.get("properties", {})
+            assert "runtime" not in schema.get("required", [])
 
 
 class TestBuildSearchResultsXML:
-    def test_builds_xml_for_sub_queries(self) -> None:
-        sub_queries = ["差旅报销上限？"]
-        results = [[_make_candidate_node("a1b2c3d4", "住宿500元/晚", 0.92)]]
+    def test_builds_xml_with_candidate_slots(self) -> None:
+        slot_ids = ["lodging_standard_shanghai"]
+        slot_questions = ["Shanghai <tier 1> & lodging standard?"]
+        results = [[_make_candidate_node("a1b2c3d4", "Lodging <500> per night & receipt", 0.92)]]
         marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
-            sub_queries, results, marker_map, start_offset=0
+            slot_ids=slot_ids,
+            slot_questions=slot_questions,
+            results=results,
+            marker_map=marker_map,
+            start_offset=0,
         )
 
         assert "<search_results>" in xml
-        assert 'index="0"' in xml
-        assert 'query="差旅报销上限？"' in xml
-        assert 'marker="[c0]"' in xml
-        assert "a1b2c3d4" in xml
-        assert "住宿500元/晚" in xml
-        assert len(marker_map) == 1
+        assert "<candidate_slots>" in xml
+        assert 'marker="c0"' in xml
+        assert 'id="lodging_standard_shanghai"' in xml
+        assert 'question="Shanghai &lt;tier 1&gt; &amp; lodging standard?"' in xml
+        assert "Lodging &lt;500&gt; per night &amp; receipt" in xml
+        assert marker_map["c0"]["candidate_slots"] == ["lodging_standard_shanghai"]
 
-    def test_includes_duplicates_section(self) -> None:
-        sub_queries = ["q1"]
-        results = [[_make_candidate_node("a1b2c3d4", "content", 0.9)]]
+    def test_deduplicates_chunks_across_slots(self) -> None:
+        slot_ids = ["lodging_standard_shanghai", "overlimit_policy"]
+        slot_questions = ["Shanghai lodging?", "Overlimit handling?"]
+        node = _make_candidate_node("a1b2c3d4", "Same policy paragraph", 0.92)
+        results = [[node], [node]]
         marker_map: dict[str, dict] = {}
 
         xml = _build_search_results_xml(
-            sub_queries,
-            results,
-            marker_map,
+            slot_ids=slot_ids,
+            slot_questions=slot_questions,
+            results=results,
+            marker_map=marker_map,
             start_offset=0,
-            duplicates=["重复的问题"],
         )
 
-        assert "<duplicates_skipped>" in xml
-        assert "重复的问题" in xml
+        assert "<chunks_retrieved>1</chunks_retrieved>" in xml
+        assert len(marker_map) == 1
+        assert marker_map["c0"]["candidate_slots"] == [
+            "lodging_standard_shanghai",
+            "overlimit_policy",
+        ]
+
+
+class TestUpsertAnswerSlots:
+    def test_creates_pending_slots(self) -> None:
+        tool = make_upsert_answer_slots()
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = tool(
+            slot_ids=["lodging_standard_shanghai", "overlimit_policy"],
+            slot_questions=["Shanghai lodging standard?", "How to handle lodging over limit?"],
+            required=[True, True],
+            runtime=runtime,
+        )
+
+        slots = result.update["answer_slots"]
+        assert slots["lodging_standard_shanghai"]["status"] == "pending"
+        assert slots["overlimit_policy"]["required"] is True
+        assert slots["lodging_standard_shanghai"]["answer"] == ""
+        assert slots["lodging_standard_shanghai"]["markers"] == []
+        assert slots["lodging_standard_shanghai"]["sources"] == []
+
+    def test_rejects_mismatched_lengths(self) -> None:
+        tool = make_upsert_answer_slots()
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = tool(
+            slot_ids=["one"],
+            slot_questions=["Question one?", "Question two?"],
+            required=[True],
+            runtime=runtime,
+        )
+
+        assert "answer_slots" not in result.update
+
+    def test_preserves_existing_answer_state_on_reupsert(self) -> None:
+        tool = make_upsert_answer_slots()
+        existing_markers = ["c0"]
+        existing_sources = [{"chunk_id": "doc_1", "content": "Text"}]
+        runtime = _make_fake_runtime({
+            "answer_slots": {
+                "lodging_standard_shanghai": {
+                    "slot_id": "lodging_standard_shanghai",
+                    "slot_question": "Old question?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Shanghai lodging standard is 500.",
+                    "markers": existing_markers,
+                    "sources": existing_sources,
+                }
+            }
+        })
+
+        result = tool(
+            slot_ids=["lodging_standard_shanghai"],
+            slot_questions=["New question?"],
+            required=[False],
+            runtime=runtime,
+        )
+
+        slot = result.update["answer_slots"]["lodging_standard_shanghai"]
+        assert slot["slot_question"] == "New question?"
+        assert slot["required"] is False
+        assert slot["status"] == "answered"
+        assert slot["answer"] == "Shanghai lodging standard is 500."
+        assert slot["markers"] == ["c0"]
+        assert slot["sources"] == [{"chunk_id": "doc_1", "content": "Text"}]
+        assert slot["markers"] is not existing_markers
+        assert slot["sources"] is not existing_sources
+
+    def test_rejects_invalid_slot_id(self) -> None:
+        tool = make_upsert_answer_slots()
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = tool(
+            slot_ids=["Slot One"],
+            slot_questions=["Question one?"],
+            required=[True],
+            runtime=runtime,
+        )
+
+        assert "answer_slots" not in result.update
 
 
 class TestSearchKnowledgeBase:
-    def test_adds_sub_queries_and_placeholders(self) -> None:
+    def test_searches_existing_slot_questions(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock(
-            return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
+            return_value=[_make_candidate_node("a1b2c3d4", "Lodging 500 per night", 0.9)]
         )
-
-        dedup_llm = MagicMock()
-
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
-
         state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
+            "answer_slots": {
+                "lodging_standard_shanghai": {
+                    "slot_id": "lodging_standard_shanghai",
+                    "slot_question": "Shanghai lodging standard?",
+                    "required": True,
+                    "status": "pending",
+                    "answer": "",
+                    "markers": [],
+                    "sources": [],
+                }
+            },
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 0,
         }
         runtime = _make_fake_runtime(state)
 
-        result = asyncio.run(
-            search_fn(sub_queries=["差旅报销上限？"], runtime=runtime)
-        )
+        result = asyncio.run(search_fn(slot_ids=["lodging_standard_shanghai"], runtime=runtime))
 
         assert isinstance(result, Command)
-        assert result.update["sub_queries"] == ["差旅报销上限？"]
-        assert result.update["mastered_info"] == ["[待查证]"]
+        retrieval_service.retrieve_async.assert_awaited_once()
+        assert retrieval_service.retrieve_async.await_args.args[0] == "Shanghai lodging standard?"
         assert result.update["remaining_searches"] == 2
-        assert "marker_to_chunk_id" in result.update
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<search_results>" in msgs[0].content
+        assert result.update["next_marker_index"] == 1
+        assert result.update["marker_to_chunk_id"]["c0"]["candidate_slots"] == [
+            "lodging_standard_shanghai"
+        ]
+        assert "sub_queries" not in result.update
+        assert "mastered_info" not in result.update
+        assert "<candidate_slots>" in result.update["messages"][0].content
 
-    def test_skips_duplicate_sub_queries(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock(
-            return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
-        )
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[0]"))
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": ["差旅报销上限？"],
-            "mastered_info": ["住宿500元/晚"],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(
-            search_fn(
-                sub_queries=["差旅报销标准？", "审批人是谁？"],
-                runtime=runtime,
-            )
-        )
-
-        assert isinstance(result, Command)
-        # Only "审批人是谁？" should be added
-        assert len(result.update["sub_queries"]) == 2
-        assert "审批人是谁？" in result.update["sub_queries"]
-
-
-class TestWriteAnswer:
-    def test_records_answers_and_resolves_markers(self) -> None:
-        state: dict = {
-            "sub_queries": ["q0", "q1"],
-            "mastered_info": ["[待查证]", "[待查证]"],
-            "source_pool": [],
-            "marker_to_chunk_id": {
-                "[c0]": {"chunk_id": "id_a", "content": "住宿原文", "title": "差旅制度", "source_path": "/docs/a.md"},
-                "[c1]": {"chunk_id": "id_b", "content": "审批原文", "title": "审批制度", "source_path": "/docs/b.md"},
-            },
-        }
-
-        write_answer_fn = make_write_answer()
-        runtime = _make_fake_runtime(state)
-
-        result = write_answer_fn(
-            indexes=[0, 1],
-            answers=["住宿500元/晚", "部门总监审批"],
-            markers=[["[c0]"], ["[c1]"]],
-            runtime=runtime,
-        )
-
-        assert isinstance(result, Command)
-        assert result.update["mastered_info"][0] == "住宿500元/晚"
-        assert result.update["mastered_info"][1] == "部门总监审批"
-        assert result.update["marker_to_chunk_id"] == {}
-        assert any(item["chunk_id"] == "id_a" for item in result.update["source_pool"])
-        assert any(item["chunk_id"] == "id_b" for item in result.update["source_pool"])
-        msgs = result.update["messages"]
-        assert any(
-            isinstance(m, ToolMessage) and "已记录" in str(m.content)
-            for m in msgs
-        )
-
-    def test_dedup_source_pool(self) -> None:
-        state: dict = {
-            "sub_queries": ["q0"],
-            "mastered_info": ["[待查证]"],
-            "source_pool": [{"chunk_id": "id_a", "content": "原文A", "title": "标题A"}],
-            "marker_to_chunk_id": {
-                "[c0]": {"chunk_id": "id_a", "content": "原文A", "title": "标题A"},
-                "[c1]": {"chunk_id": "id_b", "content": "原文B", "title": "标题B"},
-            },
-        }
-
-        write_answer_fn = make_write_answer()
-        runtime = _make_fake_runtime(state)
-
-        result = write_answer_fn(
-            indexes=[0],
-            answers=["完整答案"],
-            markers=[["[c0]", "[c1]"]],
-            runtime=runtime,
-        )
-
-        assert isinstance(result, Command)
-        # Dedup by chunk_id: id_a should appear only once
-        id_a_count = sum(1 for item in result.update["source_pool"] if item["chunk_id"] == "id_a")
-        assert id_a_count == 1
-        assert any(item["chunk_id"] == "id_b" for item in result.update["source_pool"])
-
-    def test_missing_marker_is_tolerated(self) -> None:
-        state: dict = {
-            "sub_queries": ["q0"],
-            "mastered_info": ["[待查证]"],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-        }
-
-        write_answer_fn = make_write_answer()
-        runtime = _make_fake_runtime(state)
-
-        result = write_answer_fn(
-            indexes=[0],
-            answers=["无法回答此问题：知识库无相关内容"],
-            markers=[[]],
-            runtime=runtime,
-        )
-
-        assert isinstance(result, Command)
-        assert result.update["mastered_info"][0] == "无法回答此问题：知识库无相关内容"
-        assert result.update["source_pool"] == []
-
-
-class TestSearchKnowledgeBaseEdgeCases:
-    def test_empty_sub_queries_list(self) -> None:
+    def test_rejects_unknown_slot_id(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock()
-
-        dedup_llm = MagicMock()
-
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
+        runtime = _make_fake_runtime({"answer_slots": {}, "remaining_searches": 3})
 
+        result = asyncio.run(search_fn(slot_ids=["missing_slot"], runtime=runtime))
+
+        retrieval_service.retrieve_async.assert_not_called()
+        assert "missing_slot" in result.update["messages"][0].content
+
+    def test_empty_slot_ids_returns_zero_chunk_xml(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock()
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
         state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
+            "answer_slots": {},
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 5,
         }
         runtime = _make_fake_runtime(state)
 
-        result = asyncio.run(search_fn(sub_queries=[], runtime=runtime))
-        assert isinstance(result, Command)
+        result = asyncio.run(search_fn(slot_ids=[], runtime=runtime))
+
+        retrieval_service.retrieve_async.assert_not_called()
         assert result.update["remaining_searches"] == 2
+        assert result.update["next_marker_index"] == 5
+        assert result.update["marker_to_chunk_id"] == {}
+        assert "<chunks_retrieved>0</chunks_retrieved>" in result.update["messages"][0].content
 
     def test_remaining_searches_decremented(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock(
             return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
         )
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[]"))
-
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
-
         state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
+            "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 0,
         }
         runtime = _make_fake_runtime(state)
 
-        result = asyncio.run(search_fn(sub_queries=["q1"], runtime=runtime))
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
         assert result.update["remaining_searches"] == 2
 
-        # Simulate graph applying Command.update to state between calls
         state.update({k: v for k, v in result.update.items() if k != "messages"})
-        state["remaining_searches"] = result.update["remaining_searches"]
 
-        result = asyncio.run(search_fn(sub_queries=["q2"], runtime=runtime))
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
         assert result.update["remaining_searches"] == 1
-
-    def test_all_duplicates_returns_valid_xml(self) -> None:
-        retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock()
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[0, 1]"))
-
-        search_fn = make_search_knowledge_base(
-            retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
-            retriever_config=MagicMock(),
-        )
-
-        state: dict = {
-            "sub_queries": ["已有问题"],
-            "mastered_info": ["已有答案"],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "remaining_searches": 3,
-        }
-        runtime = _make_fake_runtime(state)
-
-        result = asyncio.run(
-            search_fn(sub_queries=["重复问题1", "重复问题2"], runtime=runtime)
-        )
-        assert isinstance(result, Command)
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<duplicates_skipped>" in msgs[0].content
 
     def test_retrieval_zero_results(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock(return_value=[])
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[]"))
-
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
-
         state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
+            "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 0,
         }
         runtime = _make_fake_runtime(state)
 
-        result = asyncio.run(search_fn(sub_queries=["无结果问题"], runtime=runtime))
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<chunks_retrieved>0</chunks_retrieved>" in msgs[0].content
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        assert result.update["remaining_searches"] == 2
+        assert result.update["next_marker_index"] == 0
+        assert result.update["marker_to_chunk_id"] == {}
+        assert "<chunks_retrieved>0</chunks_retrieved>" in result.update["messages"][0].content
 
     def test_retrieval_failure_returns_error_xml(self) -> None:
         retrieval_service = MagicMock()
-        retrieval_service.retrieve_async = AsyncMock(
-            side_effect=RuntimeError("connection refused")
-        )
-
-        dedup_llm = MagicMock()
-        dedup_llm.ainvoke = AsyncMock(return_value=MagicMock(content="[]"))
-
+        retrieval_service.retrieve_async = AsyncMock(side_effect=RuntimeError("connection refused"))
         search_fn = make_search_knowledge_base(
             retrieval_service=retrieval_service,
-            dedup_llm=dedup_llm,
+            dedup_llm=MagicMock(),
             retriever_config=MagicMock(),
         )
-
         state: dict = {
-            "sub_queries": [],
-            "mastered_info": [],
+            "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
             "marker_to_chunk_id": {},
             "remaining_searches": 3,
+            "next_marker_index": 0,
         }
         runtime = _make_fake_runtime(state)
 
-        result = asyncio.run(search_fn(sub_queries=["q"], runtime=runtime))
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "<error>" in msgs[0].content
-        assert "connection refused" in msgs[0].content
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        assert "<error>" in result.update["messages"][0].content
+        assert "connection refused" in result.update["messages"][0].content
         assert result.update["remaining_searches"] == 2
+        assert result.update["marker_to_chunk_id"] == {}
+        assert result.update["next_marker_index"] == 0
 
-
-class TestWriteAnswerEdgeCases:
-    def test_out_of_bounds_index_returns_error(self) -> None:
+    def test_rejects_search_after_remaining_searches_exhausted(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(
+            return_value=[_make_candidate_node("a1b2c3d4", "content", 0.9)]
+        )
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
         state: dict = {
-            "sub_queries": ["q0"],
-            "mastered_info": ["[待查证]"],
+            "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
             "marker_to_chunk_id": {},
+            "remaining_searches": 0,
+            "next_marker_index": 0,
         }
-
-        write_answer_fn = make_write_answer()
         runtime = _make_fake_runtime(state)
 
-        result = write_answer_fn(
-            indexes=[5],
-            answers=["答案"],
-            markers=[[]],
-            runtime=runtime,
-        )
-        assert isinstance(result, Command)
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "越界" in msgs[0].content
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
 
-    def test_mismatched_lengths_returns_error(self) -> None:
+        retrieval_service.retrieve_async.assert_not_called()
+        assert result.update["remaining_searches"] == 0
+        assert result.update["marker_to_chunk_id"] == {}
+        assert result.update["next_marker_index"] == 0
+        assert "<exit_prompt>" in result.update["messages"][0].content
+        assert "不得再调用 search_knowledge_base" in result.update["messages"][0].content
+
+
+class TestWriteSlotAnswers:
+    def test_writes_answered_slot_and_sources(self) -> None:
         state: dict = {
-            "sub_queries": ["q0", "q1"],
-            "mastered_info": ["[待查证]", "[待查证]"],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-        }
-
-        write_answer_fn = make_write_answer()
-        runtime = _make_fake_runtime(state)
-
-        result = write_answer_fn(
-            indexes=[0, 1],
-            answers=["只有一个答案"],
-            markers=[[], []],
-            runtime=runtime,
-        )
-        assert isinstance(result, Command)
-        msgs = result.update["messages"]
-        assert len(msgs) == 1
-        assert "长度不一致" in msgs[0].content
-
-    def test_tool_message_clearing(self) -> None:
-        from langchain_core.messages import ToolMessage, RemoveMessage
-
-        old_tool_msg = ToolMessage(
-            content="old chunk content",
-            tool_call_id="call_1",
-            name="search_knowledge_base",
-            id="msg_1",
-        )
-
-        state: dict = {
-            "sub_queries": ["q0"],
-            "mastered_info": ["[待查证]"],
-            "source_pool": [],
-            "marker_to_chunk_id": {},
-            "messages": [old_tool_msg],
-        }
-
-        write_answer_fn = make_write_answer()
-        runtime = _make_fake_runtime(state)
-
-        result = write_answer_fn(
-            indexes=[0],
-            answers=["已回答"],
-            markers=[[]],
-            runtime=runtime,
-        )
-
-        assert isinstance(result, Command)
-        msgs = result.update["messages"]
-        # Should contain: RemoveMessage for old search msg, replacement ToolMessage,
-        # and the current ToolMessage (total ≥ 3)
-        assert any(isinstance(m, RemoveMessage) for m in msgs)
-        assert any(
-            isinstance(m, ToolMessage)
-            and m.content == "[已记录到草稿记忆]"
-            for m in msgs
-        )
-        assert any(
-            isinstance(m, ToolMessage) and "已记录" in str(m.content)
-            for m in msgs
-        )
-
-    def test_tool_message_includes_draft_memory(self) -> None:
-        """write_answer ToolMessage should include <draft_memory>."""
-        state: dict = {
-            "sub_queries": ["q0", "q1"],
-            "mastered_info": ["[待查证]", "[待查证]"],
+            "answer_slots": {"lodging_standard_shanghai": _slot("lodging_standard_shanghai")},
             "source_pool": [],
             "marker_to_chunk_id": {
-                "[c0]": {"chunk_id": "id_a", "content": "c0", "title": "t0", "source_path": ""},
-                "[c1]": {"chunk_id": "id_b", "content": "c1", "title": "t1", "source_path": ""},
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Shanghai lodging is 500 per night.",
+                    "title": "Travel Policy",
+                    "source_path": "/docs/travel.md",
+                    "candidate_slots": ["lodging_standard_shanghai"],
+                }
             },
-            "remaining_searches": 2,
+            "write_rejections": {},
         }
-
-        write_answer_fn = make_write_answer()
         runtime = _make_fake_runtime(state)
 
-        result = write_answer_fn(
-            indexes=[0, 1],
-            answers=["答0", "答1"],
-            markers=[["[c0]"], ["[c1]"]],
+        result = make_write_slot_answers()(
+            slot_ids=["lodging_standard_shanghai"],
+            statuses=["answered"],
+            answers=[" Shanghai lodging standard is 500 per night. "],
+            markers=[["[c0]"]],
             runtime=runtime,
         )
 
         assert isinstance(result, Command)
-        msgs = result.update["messages"]
-        summary_msgs = [
-            m for m in msgs
-            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
+        slot = result.update["answer_slots"]["lodging_standard_shanghai"]
+        assert slot["status"] == "answered"
+        assert slot["answer"] == "Shanghai lodging standard is 500 per night."
+        assert slot["markers"] == ["c0"]
+        assert slot["sources"] == [
+            {
+                "chunk_id": "doc_1",
+                "content": "Shanghai lodging is 500 per night.",
+                "title": "Travel Policy",
+                "source_path": "/docs/travel.md",
+            }
         ]
-        assert len(summary_msgs) == 1
-        content = summary_msgs[0].content
-        assert "<draft_memory>" in content
-        assert "| 0 | q0 | 答0 |" in content
-        assert "| 1 | q1 | 答1 |" in content
-        assert "</draft_memory>" in content
+        assert result.update["source_pool"] == slot["sources"]
+        assert result.update["marker_to_chunk_id"] == {}
+        assert "<slot_memory" not in result.update["messages"][0].content
 
-    def test_tool_message_includes_exit_prompt_when_no_remaining(self) -> None:
-        """write_answer should emit a SystemMessage with <exit_prompt> when remaining_searches == 0."""
+    def test_includes_exit_prompt_when_search_budget_exhausted(self) -> None:
         state: dict = {
-            "sub_queries": ["q0"],
-            "mastered_info": ["[待查证]"],
+            "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
             "marker_to_chunk_id": {
-                "[c0]": {"chunk_id": "id_a", "content": "c0", "title": "t0", "source_path": ""},
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Answer text",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                    "candidate_slots": ["slot_one"],
+                }
             },
             "remaining_searches": 0,
+            "write_rejections": {},
         }
-
-        write_answer_fn = make_write_answer()
         runtime = _make_fake_runtime(state)
 
-        result = write_answer_fn(
-            indexes=[0],
-            answers=["答0"],
-            markers=[["[c0]"]],
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=["Answer"],
+            markers=[["c0"]],
             runtime=runtime,
         )
 
-        msgs = result.update["messages"]
-        from langchain_core.messages import SystemMessage
-        sys_msgs = [m for m in msgs if isinstance(m, SystemMessage)]
-        assert len(sys_msgs) == 1
-        assert "<exit_prompt>" in sys_msgs[0].content
-        assert "检索轮数已达上限" in sys_msgs[0].content
+        assert "<exit_prompt>" in result.update["messages"][0].content
+        assert "只允许调用 read_slot_memory(mode=\"final\")" in result.update["messages"][0].content
 
-    def test_tool_message_no_exit_prompt_when_remaining_positive(self) -> None:
-        """write_answer ToolMessage should NOT include <exit_prompt> when remaining_searches > 0."""
+    def test_rejects_unknown_marker_atomically(self) -> None:
         state: dict = {
-            "sub_queries": ["q0"],
-            "mastered_info": ["[待查证]"],
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=["Answer"],
+            markers=[["c404"]],
+            runtime=runtime,
+        )
+
+        assert "answer_slots" not in result.update
+        assert "source_pool" not in result.update
+        assert "marker_to_chunk_id" not in result.update
+        assert result.update["write_rejections"] == {"unknown_marker": 1}
+
+    def test_rejects_candidate_slot_mismatch_atomically(self) -> None:
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
             "marker_to_chunk_id": {
-                "[c0]": {"chunk_id": "id_a", "content": "c0", "title": "t0", "source_path": ""},
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Answer text",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                    "candidate_slots": ["other_slot"],
+                }
             },
-            "remaining_searches": 2,
+            "write_rejections": {},
         }
-
-        write_answer_fn = make_write_answer()
         runtime = _make_fake_runtime(state)
 
-        result = write_answer_fn(
-            indexes=[0],
-            answers=["答0"],
-            markers=[["[c0]"]],
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=["Answer"],
+            markers=[["c0"]],
             runtime=runtime,
         )
 
-        msgs = result.update["messages"]
-        summary_msgs = [
-            m for m in msgs
-            if isinstance(m, ToolMessage) and "已记录" in str(m.content)
-        ]
-        assert len(summary_msgs) == 1
-        assert "检索轮数已达上限" not in summary_msgs[0].content
+        assert "answer_slots" not in result.update
+        assert "source_pool" not in result.update
+        assert "marker_to_chunk_id" not in result.update
+        assert result.update["write_rejections"] == {"candidate_slot_mismatch": 1}
+
+    @pytest.mark.parametrize(
+        ("slot_ids", "statuses", "answers", "markers"),
+        [
+            (["slot_one"], ["answered", "answered"], ["Answer"], [["c0"]]),
+            (["slot_one"], ["unsupported"], ["Answer"], [["c0"]]),
+            (["slot_one"], ["answered"], ["Answer"], [[]]),
+        ],
+    )
+    def test_rejects_invalid_args_status_or_answered_without_marker(
+        self,
+        slot_ids: list[str],
+        statuses: list[str],
+        answers: list[str],
+        markers: list[list[str]],
+    ) -> None:
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {
+                "c0": {
+                    "chunk_id": "doc_1",
+                    "content": "Answer text",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                    "candidate_slots": ["slot_one"],
+                }
+            },
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=slot_ids,
+            statuses=statuses,
+            answers=answers,
+            markers=markers,
+            runtime=runtime,
+        )
+
+        assert "answer_slots" not in result.update
+        assert result.update["write_rejections"] == {"invalid_args": 1}
+
+    def test_rejects_unknown_slot(self) -> None:
+        state: dict = {
+            "answer_slots": {},
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=["missing_slot"],
+            statuses=["unanswerable"],
+            answers=["No evidence"],
+            markers=[[]],
+            runtime=runtime,
+        )
+
+        assert "answer_slots" not in result.update
+        assert result.update["write_rejections"] == {"unknown_slot": 1}
+
+
+class TestReadSlotMemory:
+    def test_reads_status_mode_compact_xml(self) -> None:
+        state: dict = {
+            "answer_slots": {
+                "slot_one": {
+                    **_slot("slot_one"),
+                    "status": "answered",
+                    "answer": "Answer",
+                    "markers": ["c0"],
+                    "sources": [{"chunk_id": "doc_1"}],
+                }
+            }
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_read_slot_memory()(mode="status", runtime=runtime)
+
+        content = result.update["messages"][0].content
+        assert '<slot_memory mode="status">' in content
+        assert '<slot id="slot_one" required="true" status="answered" sources="1" />' in content
+        assert "slot_one?" not in content
+        assert "Answer" not in content
+        assert "final_memory_read" not in result.update
+
+    def test_final_mode_sets_final_memory_read(self) -> None:
+        state: dict = {
+            "answer_slots": {
+                "required_slot": {
+                    **_slot("required_slot"),
+                    "status": "answered",
+                    "answer": "Required answer",
+                    "markers": ["c0"],
+                    "sources": [{"chunk_id": "doc_1"}],
+                },
+                "optional_slot": {
+                    **_slot("optional_slot", required=False),
+                    "status": "answered",
+                    "answer": "Optional answer",
+                    "markers": ["c1"],
+                    "sources": [{"chunk_id": "doc_2"}],
+                },
+            }
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_read_slot_memory()(mode="final", runtime=runtime)
+
+        content = result.update["messages"][0].content
+        assert result.update["final_memory_read"] is True
+        assert 'id="required_slot"' in content
+        assert "Required answer" in content
+        assert 'id="optional_slot"' not in content
+        assert "Optional answer" not in content
+
+    def test_rejects_invalid_mode(self) -> None:
+        runtime = _make_fake_runtime({"answer_slots": {}})
+
+        result = make_read_slot_memory()(mode="everything", runtime=runtime)
+
+        assert result.update["messages"][0].content.startswith("Error:")
+        assert "final_memory_read" not in result.update

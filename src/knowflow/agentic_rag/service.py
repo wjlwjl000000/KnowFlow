@@ -7,9 +7,14 @@ from langchain_core.messages import HumanMessage
 
 from knowflow.agentic_rag.knowledge_memory import KnowledgeMemoryService
 from knowflow.agentic_rag.middleware import inject_draft_memory
-from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState
+from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState, WriteRejections
 from knowflow.agentic_rag.prompts import load_static_prompt
-from knowflow.agentic_rag.tools import make_search_knowledge_base, make_write_answer
+from knowflow.agentic_rag.tools import (
+    make_read_slot_memory,
+    make_search_knowledge_base,
+    make_upsert_answer_slots,
+    make_write_slot_answers,
+)
 from knowflow.config import AgenticRAGConfig
 
 #: Regex patterns for extracting structured output from the agent's final text.
@@ -25,9 +30,11 @@ class AgenticRAGService:
     """Agentic RAG pipeline — iterative LLM-driven research loop.
 
     Wraps a LangChain create_agent with:
-    - search_knowledge_base: concurrent chunk retrieval with marker system
-    - write_answer: record findings, resolve marker→chunk_id, update source_pool
-    - @dynamic_prompt middleware: inject draft memory + knowledge memory + exit prompt
+    - upsert_answer_slots: plan required answer obligations before retrieval
+    - search_knowledge_base: retrieve evidence for existing answer slots
+    - write_slot_answers: compress marked evidence into slot memory
+    - read_slot_memory: expose compact status/full/final slot memory XML
+    - @dynamic_prompt middleware: inject knowledge memory context
     - KnowledgeMemoryService (Phase 2): optional long-term cross-chunk reasoning cache
 
     Phase 1: construct without knowledge_memory (core loop works independently).
@@ -62,6 +69,7 @@ class AgenticRAGService:
         )
 
         # Build tools
+        upsert_tool = make_upsert_answer_slots()
         search_tool = make_search_knowledge_base(
             retrieval_service=retrieval_service,
             dedup_llm=self._dedup_llm,
@@ -69,7 +77,8 @@ class AgenticRAGService:
             query_rewriter=query_rewriter,
             top_n=config.top_n,
         )
-        write_tool = make_write_answer()
+        write_tool = make_write_slot_answers()
+        read_tool = make_read_slot_memory()
 
         # Build agent — no response_format to avoid tool_choice conflict
         # with providers that don't support it (e.g. DeepSeek thinking mode).
@@ -78,7 +87,7 @@ class AgenticRAGService:
         # source_pool in post-processing.
         self._agent = create_agent(
             model=llm,
-            tools=[search_tool, write_tool],
+            tools=[upsert_tool, search_tool, write_tool, read_tool],
             system_prompt=load_static_prompt(),
             state_schema=KnowFlowAgentState,
             middleware=[inject_draft_memory],
@@ -104,6 +113,13 @@ class AgenticRAGService:
             {
                 "messages": [HumanMessage(content=f"<user_question>{question}</user_question>")],
                 "remaining_searches": self._config.max_rounds,
+                "answer_slots": {},
+                "source_pool": [],
+                "marker_to_chunk_id": {},
+                "next_marker_index": 0,
+                "final_memory_read": False,
+                "write_rejections": WriteRejections().model_dump(),
+                "early_final_blocked": False,
             },
             context={
                 "question": question,
@@ -139,20 +155,28 @@ class AgenticRAGService:
 
         # Extract answerable / unanswerable from the agent's final text output.
         # The system prompt instructs the LLM to wrap them in XML tags.
+        structured_final = self._has_structured_final_message(messages)
         final_answer = self._parse_final_message(messages)
+        early_final_blocked = self._apply_final_health_check(
+            final_answer,
+            state,
+            structured_final=structured_final,
+        )
+        if early_final_blocked:
+            state["early_final_blocked"] = True
 
         # Inject sources from source_pool into FinalAnswer.
         # sources: list[str] for evaluation (backward-compatible)
         # citations: list[dict] with structured metadata for frontend display
         source_pool: list[dict] = list(state.get("source_pool", []))
         if source_pool:
-            final_answer.sources = [item["content"] for item in source_pool]
+            final_answer.sources = [item.get("content", "") for item in source_pool]
             final_answer.citations = [
                 {
-                    "doc_id": item["chunk_id"],
-                    "title": item["title"],
+                    "doc_id": item.get("chunk_id", ""),
+                    "title": item.get("title", ""),
                     "source_path": item.get("source_path", ""),
-                    "quote": item["content"],
+                    "quote": item.get("content", ""),
                 }
                 for item in source_pool
             ]
@@ -184,6 +208,7 @@ class AgenticRAGService:
         if (
             self._knowledge_memory
             and state
+            and not early_final_blocked
             and len(state.get("source_pool", []))
             >= self._config.knowledge_memory.min_chunk_count
         ):
@@ -192,7 +217,7 @@ class AgenticRAGService:
                 answerable=final_answer.answerable,
                 unanswerable=final_answer.unanswerable,
                 sources=final_answer.sources,
-                chunk_ids=[item["chunk_id"] for item in source_pool],
+                chunk_ids=[item.get("chunk_id", "") for item in source_pool],
             )
 
         return final_answer
@@ -209,6 +234,42 @@ class AgenticRAGService:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _pending_required_slots(state: dict) -> list[str]:
+        slots = dict(state.get("answer_slots", {}) or {})
+        return [
+            slot_id
+            for slot_id, slot in slots.items()
+            if slot.get("required", True) and slot.get("status") == "pending"
+        ]
+
+    def _apply_final_health_check(
+        self,
+        final_answer: FinalAnswer,
+        state: dict,
+        *,
+        structured_final: bool,
+    ) -> bool:
+        pending = self._pending_required_slots(state)
+        final_memory_read = bool(state.get("final_memory_read", False))
+        if not pending and final_memory_read and structured_final:
+            return False
+
+        missing_parts: list[str] = []
+        if pending:
+            missing_parts.append(
+                "以下 required slot 尚未找到足够证据: " + ", ".join(pending)
+            )
+        if not final_memory_read:
+            missing_parts.append("final 前未读取 final slot memory")
+        if not structured_final:
+            missing_parts.append("final answer XML tags missing")
+
+        final_answer.unanswerable = (
+            (final_answer.unanswerable + "\n") if final_answer.unanswerable else ""
+        ) + "\n".join(missing_parts)
+        return True
 
     def _log_cache_summary(self, messages: list) -> None:
         """Aggregate usage_metadata across all AIMessages, print per-call + summary cache stats."""
@@ -318,3 +379,19 @@ class AgenticRAGService:
 
         print("[parse] no parseable AI message found, using default fallback")
         return FinalAnswer(answerable="知识库无法回答此问题")
+
+    @staticmethod
+    def _has_structured_final_message(messages: list) -> bool:
+        """Return whether the last meaningful AI message has final XML tags."""
+        for msg in reversed(messages):
+            content = getattr(msg, "content", None)
+            msg_type = getattr(msg, "type", None)
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if msg_type not in (None, "ai"):
+                continue
+            return bool(
+                _ANSWERABLE_RE.search(content)
+                or _UNANSWERABLE_RE.search(content)
+            )
+        return False

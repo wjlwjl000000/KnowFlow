@@ -1,8 +1,11 @@
+from pathlib import Path
+
 import pytest
 
 from knowflow.agentic_rag.prompts import (
     format_draft_memory,
     format_memories_xml,
+    format_slot_memory_xml,
     get_exit_prompt,
     load_static_prompt,
 )
@@ -13,14 +16,46 @@ class TestLoadStaticPrompt:
         prompt = load_static_prompt()
         assert isinstance(prompt, str)
         assert len(prompt) > 100
-        assert "# Role" in prompt
-        assert "Evidence Boundary" in prompt
 
-    def test_contains_workflow_steps(self) -> None:
+    def test_contains_slot_workflow_sections_and_rules(self) -> None:
         prompt = load_static_prompt()
-        assert "search_knowledge_base" in prompt
-        assert "write_answer" in prompt
-        assert "FinalAnswer" in prompt
+        for heading in [
+            "# Role",
+            "# Hard Boundaries",
+            "# Workflow State Machine",
+            "# Slot Planning Rules",
+            "# Search Rules",
+            "# Write Slot Memory Rules",
+            "# Read Memory And Final Rules",
+            "# XML Tags",
+            "# Few-shot Examples",
+            "# Final Answer Format",
+        ]:
+            assert heading in prompt
+
+        assert "检索入口只有 slot" in prompt
+        assert "search_knowledge_base 只接收已存在的 slot_ids" in prompt
+        assert "不存在独立原问题检索路径" in prompt
+        assert "final 前必须调用 read_slot_memory(mode=\"final\")" in prompt
+        assert "final answer 只能从 final slot memory 合成" in prompt
+        assert "简单事实 slot 写 180-300 字" in prompt
+        assert 'question="上海出差住宿标准是多少？"' in prompt
+        assert "<final_answer>" in prompt
+        assert "Tool Contract" not in prompt
+        assert "Do not answer final from raw `<search_results>`" in prompt
+        assert "upsert_answer_slots" in prompt
+        assert "write_slot_answers" in prompt
+        assert "read_slot_memory(status)" in prompt
+        assert "read_slot_memory(final)" in prompt
+        assert "收到 `<exit_prompt>` 后" in prompt
+        assert "不得再 search" in prompt
+        assert "未完成 required slots 进入 `<unanswerable>`" in prompt
+        assert "`answered` 必须包含 marker" in prompt
+        assert "`unanswerable` 要说明证据缺口" in prompt
+        assert "流程、例外或约束 slot 写 180-450 字" in prompt
+        assert "保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款" in prompt
+        assert "保持 Slot Planning Rules 通用" in prompt
+        assert "不要扩展到突然离职、交接、权限回收、IT 账号处理" in prompt
 
 
 class TestExitPrompt:
@@ -29,8 +64,28 @@ class TestExitPrompt:
         assert "<exit_prompt>" in exit_prompt
         assert "</exit_prompt>" in exit_prompt
         assert "检索轮数已达上限" in exit_prompt
-        assert "FinalAnswer" in exit_prompt
-        assert "不得再调用任何 tool" in exit_prompt
+        assert "不得再调用 search_knowledge_base" in exit_prompt
+        assert "read_slot_memory" in exit_prompt
+        assert "final slot memory" in exit_prompt
+        assert "不得新增 answer slots" in exit_prompt
+        assert "不得调用 write_slot_answers 扩展新证据" in exit_prompt
+        assert "不得从 raw search results 生成 final answer" in exit_prompt
+        assert "只允许调用 read_slot_memory(mode=\"final\")" in exit_prompt
+        assert "未完成的 required slots 必须写入 <unanswerable>" in exit_prompt
+
+
+class TestBM25RewritePrompt:
+    def test_contains_few_shot_examples(self) -> None:
+        prompt_path = (
+            Path(__file__).parents[3] / "configs" / "prompts" / "rewrite_bm25.md"
+        )
+        prompt = prompt_path.read_text(encoding="utf-8")
+
+        assert "输入：我是 L3 级客户成功经理" in prompt
+        assert "输出：L3 客户成功经理 上海 出差 住宿标准" in prompt
+        assert "输入：住宿超标时如果是客户指定地点怎么办？" in prompt
+        assert "输出：住宿超标 客户指定地点 报销 审批" in prompt
+        assert "输入：未请假且连续 4 小时无法联系" in prompt
 
 
 class TestFormatDraftMemory:
@@ -101,3 +156,79 @@ class TestFormatMemoriesXML:
         assert result.count("<memory ") == 2
         assert 'similarity="0.92"' in result
         assert 'similarity="0.88"' in result
+
+
+class TestFormatSlotMemoryXML:
+    def test_status_mode_formats_compact_slots(self) -> None:
+        result = format_slot_memory_xml(
+            {
+                "slot_one": {
+                    "slot_id": "slot_one",
+                    "slot_question": "Question?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Answer",
+                    "markers": ["c0"],
+                    "sources": [{"chunk_id": "doc_1"}],
+                }
+            },
+            mode="status",
+        )
+
+        assert result == (
+            '<slot_memory mode="status">\n'
+            '  <slot id="slot_one" required="true" status="answered" sources="1" />\n'
+            "</slot_memory>"
+        )
+
+    def test_full_mode_escapes_xml_values(self) -> None:
+        result = format_slot_memory_xml(
+            {
+                "policy_slot": {
+                    "slot_id": "policy_slot",
+                    "slot_question": "Use <policy> & approval?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Need manager <approval> & receipt.",
+                    "markers": ["c0", "c1"],
+                    "sources": [],
+                }
+            },
+            mode="full",
+        )
+
+        assert 'mode="full"' in result
+        assert "<question>Use &lt;policy&gt; &amp; approval?</question>" in result
+        assert "<answer>Need manager &lt;approval&gt; &amp; receipt.</answer>" in result
+        assert "<marker>c0</marker>" in result
+        assert "<marker>c1</marker>" in result
+
+    def test_final_mode_excludes_non_required_slots(self) -> None:
+        result = format_slot_memory_xml(
+            {
+                "required_slot": {
+                    "slot_id": "required_slot",
+                    "slot_question": "Required?",
+                    "required": True,
+                    "status": "answered",
+                    "answer": "Required answer",
+                    "markers": ["c0"],
+                    "sources": [],
+                },
+                "optional_slot": {
+                    "slot_id": "optional_slot",
+                    "slot_question": "Optional?",
+                    "required": False,
+                    "status": "answered",
+                    "answer": "Optional answer",
+                    "markers": ["c1"],
+                    "sources": [],
+                },
+            },
+            mode="final",
+        )
+
+        assert 'id="required_slot"' in result
+        assert "Required answer" in result
+        assert 'id="optional_slot"' not in result
+        assert "Optional answer" not in result

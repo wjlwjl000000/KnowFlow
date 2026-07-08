@@ -1,13 +1,19 @@
 import asyncio
-import json
-import os
+import re
 from typing import Any
+from xml.sax.saxutils import escape, quoteattr
 
 from langchain_core.messages import ToolMessage, RemoveMessage
 from langchain_openai import ChatOpenAI
+from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
-from knowflow.agentic_rag.prompts import format_draft_memory, get_exit_prompt
+from knowflow.agentic_rag.models import AnswerSlot, SlotMemoryCard
+from knowflow.agentic_rag.prompts import (
+    format_draft_memory,
+    format_slot_memory_xml,
+    get_exit_prompt,
+)
 from knowflow.contracts.retrieval import CandidateNode
 
 
@@ -16,62 +22,56 @@ from knowflow.contracts.retrieval import CandidateNode
 # ---------------------------------------------------------------------------
 
 def _build_search_results_xml(
-    sub_queries: list[str],
+    slot_ids: list[str],
+    slot_questions: list[str],
     results: list[list[CandidateNode]],
     marker_map: dict[str, dict],
     start_offset: int,
     duplicates: list[str] | None = None,
 ) -> str:
-    """Build a flat, deduplicated <search_results> XML response.
-
-    Chunks are deduplicated by *doc_id* across all sub_queries within this
-    call.  Each unique chunk is emitted once with a ``querys`` attribute
-    listing every sub_query that retrieved it.
-    """
+    """Build a flat, content-deduplicated <search_results> XML response."""
     parts = ["<search_results>"]
+    unique: dict[str, tuple[CandidateNode, dict[str, str]]] = {}
 
-    # --- dedup by content (same doc can have many chunks) ---
-    unique: dict[str, tuple[CandidateNode, set[str]]] = {}
-    for query, nodes in zip(sub_queries, results):
+    for slot_id, question, nodes in zip(slot_ids, slot_questions, results):
         for node in nodes:
-            key = node.content
-            if key in unique:
-                unique[key][1].add(query)
-            else:
-                unique[key] = (node, {query})
+            if node.content not in unique:
+                unique[node.content] = (node, {})
+            unique[node.content][1][slot_id] = question
 
     parts.append(f"  <chunks_retrieved>{len(unique)}</chunks_retrieved>")
 
-    # --- assign markers & emit chunks ---
-    for i, (_, (node, querys)) in enumerate(unique.items()):
+    for i, (_, (node, candidate_slots)) in enumerate(unique.items()):
         marker = f"c{start_offset + i}"
         doc_id = node.metadata.doc_id
+        slot_id_list = sorted(candidate_slots)
         marker_map[marker] = {
             "chunk_id": doc_id,
             "content": node.content,
             "title": node.metadata.title,
             "source_path": node.metadata.source_path,
+            "candidate_slots": slot_id_list,
         }
         parts.append(
-            f'  <chunk marker="{marker}" '
-            f'doc_id="{doc_id}" '
-            f'title="{node.metadata.title}" '
-            f'score="{node.score:.2f}">'
+            f"  <chunk marker={quoteattr(marker)} "
+            f"doc_id={quoteattr(doc_id)} "
+            f"title={quoteattr(node.metadata.title)} "
+            f"score={quoteattr(f'{node.score:.2f}')}>"
         )
-        parts.append("    <querys>")
-        for q in sorted(querys):
-            parts.append(f"      <q>{q}</q>")
-        parts.append("    </querys>")
-        parts.append(f"    {node.content}")
+        parts.append("    <candidate_slots>")
+        for slot_id in slot_id_list:
+            parts.append(
+                f"      <slot id={quoteattr(slot_id)} "
+                f"question={quoteattr(candidate_slots[slot_id])} />"
+            )
+        parts.append("    </candidate_slots>")
+        parts.append(f"    {escape(node.content)}")
         parts.append("  </chunk>")
 
     if duplicates:
         parts.append("  <duplicates_skipped>")
-        for d in duplicates:
-            parts.append(f"    <query>{d}</query>")
-            parts.append(
-                "    <hint>该问题已检索过，请检查草稿记忆或拆分为更细的子问题</hint>"
-            )
+        for duplicate in duplicates:
+            parts.append(f"    <query>{escape(duplicate)}</query>")
         parts.append("  </duplicates_skipped>")
 
     parts.append("</search_results>")
@@ -79,73 +79,261 @@ def _build_search_results_xml(
 
 
 # ---------------------------------------------------------------------------
-# Semantic dedup — batch LLM call with few-shot prompt
-# ---------------------------------------------------------------------------
-
-_BATCH_DEDUP_PROMPT = """判断以下"新问题"是否与"已有问题"列表中的任何一个在语义上等价（问的是同一件事）。
-
-已有问题:
-{existing_list}
-
-新问题:
-{new_list}
-
-对每个新问题，判断是否与任一已有问题语义重复。返回 JSON 数组，包含重复的新问题索引（0-based）。
-仅返回 JSON，不要其他内容。
-
-示例1:
-已有问题: ["公司差旅报销上限", "超出上限谁来审批"]
-新问题: ["出差住宿报销标准", "审批流程"]
-输出: [0]
-
-示例2:
-已有问题: ["年假天数计算规则"]
-新问题: ["加班费怎么算", "病假需要什么证明"]
-输出: []
-
-示例3:
-已有问题: ["公司差旅报销上限"]
-新问题: ["差旅报销的最高金额是多少"]
-输出: [0]"""
-
-
-async def _batch_semantic_dedup(
-    new_queries: list[str],
-    existing_queries: list[str],
-    dedup_llm: ChatOpenAI,
-) -> tuple[list[str], list[str]]:
-    """Batch semantic dedup: one LLM call for all new queries."""
-    if not existing_queries or not new_queries:
-        return (new_queries, [])
-
-    existing_list = "\n".join(f"- {q}" for q in existing_queries)
-    new_list = "\n".join(f"[{i}] {q}" for i, q in enumerate(new_queries))
-
-    prompt = _BATCH_DEDUP_PROMPT.format(
-        existing_list=existing_list,
-        new_list=new_list,
-    )
-
-    try:
-        response = await dedup_llm.ainvoke(prompt)
-        text = response.content.strip() if hasattr(response, "content") else str(response).strip()
-        if "```" in text:
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        duplicate_indices: list[int] = json.loads(text)
-
-        unique = [q for i, q in enumerate(new_queries) if i not in duplicate_indices]
-        duplicates = [q for i, q in enumerate(new_queries) if i in duplicate_indices]
-        return (unique, duplicates)
-    except Exception:
-        print("[dedup] batch dedup LLM call failed, treating all as unique")
-        return (new_queries, [])
-
-
-# ---------------------------------------------------------------------------
 # Tool factories
 # ---------------------------------------------------------------------------
+
+_SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
+    return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
+
+
+def _append_exit_prompt_if_exhausted(content: str, remaining_searches: int) -> str:
+    if remaining_searches <= 0:
+        return f"{content}\n\n{get_exit_prompt()}"
+    return content
+
+
+def _rejection_delta(key: str) -> dict[str, int]:
+    return {key: 1}
+
+
+def _normalize_marker(marker: Any) -> str:
+    value = str(marker).strip().strip("[]").strip()
+    if value.startswith("c"):
+        return value
+    return f"c{value}"
+
+
+def _source_from_marker_entry(entry: dict) -> dict:
+    return {
+        "chunk_id": entry.get("chunk_id", ""),
+        "content": entry.get("content", ""),
+        "title": entry.get("title", ""),
+        "source_path": entry.get("source_path", ""),
+    }
+
+
+def make_write_slot_answers():
+    """Factory: create the write_slot_answers tool function."""
+
+    def write_slot_answers(
+        slot_ids: list[str],
+        statuses: list[str],
+        answers: list[str],
+        markers: list[list[str]],
+        runtime: ToolRuntime,
+    ) -> Command:
+        """Write one or more answer slot memory cards.
+
+        Args:
+            slot_ids: Existing answer slot ids to write.
+            statuses: Per-slot status, either "answered" or "unanswerable".
+            answers: Per-slot answer text.
+            markers: Per-slot evidence markers from the latest search results.
+            runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
+                must not supply this argument.
+        """
+        if not (len(slot_ids) == len(statuses) == len(answers) == len(markers)):
+            return Command(update={
+                "write_rejections": _rejection_delta("invalid_args"),
+                "messages": _tool_message(
+                    "Error: slot_ids, statuses, answers, and markers must have equal lengths.",
+                    runtime,
+                ),
+            })
+
+        slots = dict(runtime.state.get("answer_slots", {}) or {})
+        marker_map = dict(runtime.state.get("marker_to_chunk_id", {}) or {})
+        existing_source_pool = list(runtime.state.get("source_pool", []) or [])
+        allowed_statuses = {"answered", "unanswerable"}
+
+        normalized_batches: list[list[str]] = []
+        for slot_id, status, marker_list in zip(slot_ids, statuses, markers):
+            if slot_id not in slots:
+                return Command(update={
+                    "write_rejections": _rejection_delta("unknown_slot"),
+                    "messages": _tool_message(f"Error: unknown slot_id: {slot_id}", runtime),
+                })
+            if status not in allowed_statuses:
+                return Command(update={
+                    "write_rejections": _rejection_delta("invalid_args"),
+                    "messages": _tool_message(f"Error: invalid status for slot_id={slot_id}.", runtime),
+                })
+
+            normalized_markers = [_normalize_marker(marker) for marker in marker_list]
+            if status == "answered" and not normalized_markers:
+                return Command(update={
+                    "write_rejections": _rejection_delta("invalid_args"),
+                    "messages": _tool_message(
+                        f"Error: answered slot_id={slot_id} requires at least one marker.",
+                        runtime,
+                    ),
+                })
+
+            for marker in normalized_markers:
+                if marker not in marker_map:
+                    return Command(update={
+                        "write_rejections": _rejection_delta("unknown_marker"),
+                        "messages": _tool_message(f"Error: unknown marker: {marker}", runtime),
+                    })
+                candidate_slots = list(marker_map[marker].get("candidate_slots", []) or [])
+                if slot_id not in candidate_slots:
+                    return Command(update={
+                        "write_rejections": _rejection_delta("candidate_slot_mismatch"),
+                        "messages": _tool_message(
+                            f"Error: marker {marker} is not evidence for slot_id={slot_id}.",
+                            runtime,
+                        ),
+                    })
+            normalized_batches.append(normalized_markers)
+
+        updated_slots: dict[str, dict] = {}
+        new_source_pool: list[dict] = []
+        seen_sources = {
+            item.get("content") or item.get("chunk_id")
+            for item in existing_source_pool
+            if item.get("content") or item.get("chunk_id")
+        }
+
+        for slot_id, status, answer, normalized_markers in zip(
+            slot_ids,
+            statuses,
+            answers,
+            normalized_batches,
+        ):
+            slot = dict(slots[slot_id])
+            slot_sources = [_source_from_marker_entry(marker_map[marker]) for marker in normalized_markers]
+            card = SlotMemoryCard(
+                slot_id=slot_id,
+                status=status,
+                answer=str(answer).strip(),
+                markers=normalized_markers,
+                sources=slot_sources,
+            )
+            slot.update(card.model_dump(exclude={"slot_id"}))
+            updated_slots[slot_id] = slot
+
+            for source in slot_sources:
+                key = source.get("content") or source.get("chunk_id")
+                if key and key not in seen_sources:
+                    seen_sources.add(key)
+                    new_source_pool.append(source)
+
+        content = _append_exit_prompt_if_exhausted(
+            f"Wrote {len(updated_slots)} answer slot(s). Search marker map cleared.",
+            int(runtime.state.get("remaining_searches", 1)),
+        )
+
+        return Command(update={
+            "answer_slots": updated_slots,
+            "source_pool": new_source_pool,
+            "marker_to_chunk_id": {},
+            "messages": _tool_message(content, runtime),
+        })
+
+    return write_slot_answers
+
+
+def make_read_slot_memory():
+    """Factory: create the read_slot_memory tool function."""
+
+    def read_slot_memory(mode: str, runtime: ToolRuntime) -> Command:
+        """Read answer slot memory as XML.
+
+        Args:
+            mode: One of "status", "full", or "final".
+            runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
+                must not supply this argument.
+        """
+        if mode not in {"status", "full", "final"}:
+            return Command(update={
+                "messages": _tool_message(
+                    "Error: mode must be one of status, full, or final.",
+                    runtime,
+                ),
+            })
+
+        update: dict[str, Any] = {
+            "messages": _tool_message(
+                format_slot_memory_xml(
+                    dict(runtime.state.get("answer_slots", {}) or {}),
+                    mode=mode,
+                ),
+                runtime,
+            )
+        }
+        if mode == "final":
+            update["final_memory_read"] = True
+        return Command(update=update)
+
+    return read_slot_memory
+
+
+def make_upsert_answer_slots():
+    """Factory: create the upsert_answer_slots tool function."""
+
+    def upsert_answer_slots(
+        slot_ids: list[str],
+        slot_questions: list[str],
+        required: list[bool],
+        runtime: ToolRuntime,
+    ) -> Command:
+        """Plan answer slots before searching.
+
+        Args:
+            slot_ids: Stable lowercase ids using letters, digits, and underscores.
+            slot_questions: Natural-language questions used for retrieval.
+            required: Whether each slot blocks final answer completion.
+            runtime: Injected by LangGraph/ToolRuntime. Do not supply this from the agent/tool caller.
+        """
+        if not (len(slot_ids) == len(slot_questions) == len(required)):
+            return Command(update={
+                "messages": _tool_message(
+                    "错误: slot_ids、slot_questions、required 长度不一致。", runtime
+                ),
+            })
+
+        if len(set(slot_ids)) != len(slot_ids):
+            return Command(update={
+                "messages": _tool_message("错误: slot_id 不能重复。", runtime),
+            })
+
+        existing = dict(runtime.state.get("answer_slots", {}) or {})
+        slots: dict[str, dict] = {}
+        for slot_id, question, is_required in zip(slot_ids, slot_questions, required):
+            if not _SLOT_ID_RE.match(slot_id):
+                return Command(update={
+                    "messages": _tool_message(f"错误: 非法 slot_id={slot_id}。", runtime),
+                })
+            if not question.strip():
+                return Command(update={
+                    "messages": _tool_message(
+                        f"错误: slot_id={slot_id} 的 slot_question 不能为空。", runtime
+                    ),
+                })
+
+            previous = existing.get(slot_id, {})
+            slot = AnswerSlot(
+                slot_id=slot_id,
+                slot_question=question,
+                required=bool(is_required),
+                status=previous.get("status", "pending"),
+                answer=previous.get("answer", ""),
+                markers=list(previous.get("markers", [])),
+                sources=[dict(source) for source in previous.get("sources", [])],
+            )
+            slots[slot_id] = slot.model_dump()
+
+        slot_list = ", ".join(slot_ids)
+        return Command(update={
+            "answer_slots": slots,
+            "messages": _tool_message(f"已登记 {len(slots)} 个回答槽位: {slot_list}。", runtime),
+        })
+
+    return upsert_answer_slots
+
 
 def make_search_knowledge_base(
     retrieval_service,
@@ -154,109 +342,118 @@ def make_search_knowledge_base(
     query_rewriter=None,
     top_n: int = 3,
 ):
-    """Factory: create the search_knowledge_base tool function.
-
-    When *query_rewriter* is provided and enabled, each sub_query is
-    rewritten for the BM25/keyword channel while the original is used
-    for the vector channel (dual-path retrieval).
-    """
+    """Factory: create the slot-only search_knowledge_base tool function."""
 
     async def search_knowledge_base(
-        sub_queries: list[str],
-        runtime: Any,
+        slot_ids: list[str],
+        runtime: ToolRuntime,
     ) -> Command:
-        """检索知识库：对每个子问题进行并发检索，返回 XML 格式的 chunk 结果。
+        """Search the knowledge base for existing answer slots.
 
-        参数
-        - sub_queries: 当前待查询的自然语言子问题列表。必须是当前待查询的
-          原始子问题，不做修改。禁止加入与当前任务无关的外部知识或常识。
-          每个子问题应是一个可以独立检索、含义完整的问句，
-          如 ["员工差旅报销上限是多少？", "超出上限由谁审批？"]，而非实体名词列表。
-
-        返回
-        <search_results> 内包含去重后的 <chunk> 元素，
-        每个 chunk 带有 marker="cN" 和 querys（命中该 chunk 的子问题列表）。
-
-        注意：runtime 参数由系统自动注入，调用时无需也不应传入。
+        Args:
+            slot_ids: Existing answer slot ids to search. Each slot's
+                slot_question is used as the retrieval query.
+            runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
+                must not supply this argument.
         """
         state = runtime.state
-
-        existing_queries: list[str] = list(state.get("sub_queries", []))
-        start_offset = len(existing_queries)
-
-        remaining = state.get("remaining_searches", 0)
+        slots = dict(state.get("answer_slots", {}) or {})
+        remaining = int(state.get("remaining_searches", 0))
         new_remaining = max(0, remaining - 1)
+        start_offset = int(state.get("next_marker_index", 0))
 
-        # Batch semantic dedup
-        try:
-            new_queries, duplicates = await _batch_semantic_dedup(
-                sub_queries, existing_queries, dedup_llm
+        if remaining <= 0:
+            content = _append_exit_prompt_if_exhausted(
+                (
+                    "<search_results>\n"
+                    "  <error>检索轮数已达上限，禁止继续调用 search_knowledge_base。</error>\n"
+                    "</search_results>"
+                ),
+                0,
             )
-        except Exception as e:
-            print(f"[search_knowledge_base] dedup failed: {e}")
-            new_queries = list(sub_queries)
-            duplicates = []
+            return Command(update={
+                "remaining_searches": 0,
+                "marker_to_chunk_id": {},
+                "next_marker_index": start_offset,
+                "messages": _tool_message(content, runtime),
+            })
 
-        if not new_queries:
+        unknown_slot_ids = [slot_id for slot_id in slot_ids if slot_id not in slots]
+        if unknown_slot_ids:
+            return Command(update={
+                "messages": _tool_message(
+                    f"错误: 未知 slot_id: {', '.join(unknown_slot_ids)}",
+                    runtime,
+                ),
+            })
+
+        slot_questions = [str(slots[slot_id].get("slot_question", "")) for slot_id in slot_ids]
+        if not slot_ids:
+            marker_map: dict[str, dict] = {}
             xml = _build_search_results_xml(
-                [], [], {}, start_offset, duplicates=duplicates
+                slot_ids=[],
+                slot_questions=[],
+                results=[],
+                marker_map=marker_map,
+                start_offset=start_offset,
             )
             return Command(update={
                 "remaining_searches": new_remaining,
-                "messages": [
-                    ToolMessage(content=xml, tool_call_id=runtime.tool_call_id)
-                ],
+                "marker_to_chunk_id": marker_map,
+                "next_marker_index": start_offset,
+                "messages": _tool_message(
+                    _append_exit_prompt_if_exhausted(xml, new_remaining),
+                    runtime,
+                ),
             })
 
-        # Append to state
-        updated_sub_queries = existing_queries + new_queries
-        updated_mastered = list(state.get("mastered_info", [])) + [
-            "[待查证]"
-        ] * len(new_queries)
-
-        # Concurrent retrieval
         try:
             results = await asyncio.gather(
                 *[
                     retrieval_service.retrieve_async(
-                        q, config=retriever_config, rewriter=query_rewriter,
+                        question,
+                        config=retriever_config,
+                        rewriter=query_rewriter,
                     )
-                    for q in new_queries
+                    for question in slot_questions
                 ]
             )
         except Exception as e:
             print(f"[search_knowledge_base] retrieval failed: {e}")
             return Command(update={
                 "remaining_searches": new_remaining,
-                "messages": [
-                    ToolMessage(
-                        content=(
-                            f"<search_results>\n"
-                            f"  <error>检索失败: {e}</error>\n"
-                            f"  <hint>请稍后重试，或标注相关子问题为无法回答</hint>\n"
-                            f"</search_results>"
-                        ),
-                        tool_call_id=runtime.tool_call_id,
-                    )
-                ],
+                "marker_to_chunk_id": {},
+                "next_marker_index": start_offset,
+                "messages": _tool_message(
+                    _append_exit_prompt_if_exhausted(
+                        "<search_results>\n"
+                        f"  <error>检索失败: {escape(str(e))}</error>\n"
+                        "  <hint>请稍后重试，或将相关 slot 标注为无法回答。</hint>\n"
+                        "</search_results>",
+                        new_remaining,
+                    ),
+                    runtime,
+                ),
             })
 
-        results = [list(r[:top_n]) for r in results]
-
+        limited_results = [list(result[:top_n]) for result in results]
         marker_map: dict[str, dict] = {}
         xml = _build_search_results_xml(
-            new_queries, results, marker_map, start_offset,
-            duplicates=duplicates,
+            slot_ids=slot_ids,
+            slot_questions=slot_questions,
+            results=limited_results,
+            marker_map=marker_map,
+            start_offset=start_offset,
         )
 
         return Command(update={
-            "sub_queries": updated_sub_queries,
-            "mastered_info": updated_mastered,
             "remaining_searches": new_remaining,
             "marker_to_chunk_id": marker_map,
-            "messages": [
-                ToolMessage(content=xml, tool_call_id=runtime.tool_call_id)
-            ],
+            "next_marker_index": start_offset + len(marker_map),
+            "messages": _tool_message(
+                _append_exit_prompt_if_exhausted(xml, new_remaining),
+                runtime,
+            ),
         })
 
     return search_knowledge_base
@@ -269,7 +466,7 @@ def make_write_answer():
         indexes: list[int],
         answers: list[str],
         markers: list[list[str]],
-        runtime: Any,
+        runtime: ToolRuntime,
     ) -> Command:
         """记录检索结果：对指定索引的子问题写入答案，并关联引用的 chunk marker。
 
