@@ -30,6 +30,10 @@ warnings.filterwarnings(
     "ignore", message=r"Importing NonLLMContextRecall from.*is deprecated",
     category=DeprecationWarning,
 )
+# LangGraph ToolRuntime 创建时泛型参数 ContextT default=None，
+# 导致 Pydantic serializer 期望 None 但收到实际 context 值。
+# OpenInference tracing 序列化时触发此 warning，不影响功能。
+warnings.filterwarnings("ignore", message=r"Pydantic serializer warnings:")
 
 # Workaround for Windows ProactorEventLoop cleanup bug during interpreter
 # shutdown (https://bugs.python.org/issue39220).  The selector-based loop
