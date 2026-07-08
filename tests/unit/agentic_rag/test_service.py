@@ -113,7 +113,9 @@ class TestAgenticRAGService:
         }
         assert call_kwargs["state_schema"] == KnowFlowAgentState
         assert call_kwargs["context_schema"] == AgenticRAGContext
-        assert len(call_kwargs["middleware"]) == 1
+        assert len(call_kwargs["middleware"]) == 2
+        middleware_names = {middleware.name for middleware in call_kwargs["middleware"]}
+        assert middleware_names == {"inject_draft_memory", "guard_invalid_tool_calls"}
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")

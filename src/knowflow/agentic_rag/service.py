@@ -6,7 +6,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage
 
 from knowflow.agentic_rag.knowledge_memory import KnowledgeMemoryService
-from knowflow.agentic_rag.middleware import inject_draft_memory
+from knowflow.agentic_rag.middleware import guard_invalid_tool_calls, inject_draft_memory
 from knowflow.agentic_rag.models import (
     AgenticRAGContext,
     FinalAnswer,
@@ -96,7 +96,7 @@ class AgenticRAGService:
             system_prompt=load_static_prompt(),
             state_schema=KnowFlowAgentState,
             context_schema=AgenticRAGContext,
-            middleware=[inject_draft_memory],
+            middleware=[inject_draft_memory, guard_invalid_tool_calls],
         )
 
     async def ask(self, question: str) -> FinalAnswer:

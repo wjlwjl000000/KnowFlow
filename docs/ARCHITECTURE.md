@@ -255,11 +255,14 @@ storage/
 Ask API → AgenticRAGService
               ├── create_agent (LangChain 1.0)
               ├── @dynamic_prompt middleware
-              │     ├── Draft memory injection (草稿记忆)
               │     └── Knowledge Memory injection (知识记忆)
+              ├── @after_model invalid tool-call guard
+              │     └── invalid_tool_calls → error ToolMessage → model retry
+              ├── upsert_answer_slots tool
               ├── search_knowledge_base tool
               │     └── RetrievalService.retrieve_async()
-              ├── write_answer tool
+              ├── write_slot_answers tool
+              ├── read_slot_memory tool
               └── KnowledgeMemoryService
                     └── Chroma collection: knowflow_knowledge_memory
 ```
@@ -275,12 +278,13 @@ Ask API → AgenticRAGService
 
 - **Agent 框架**: LangChain 1.0 `create_agent`，基于 LangGraph，提供原生 agentic loop
 - **状态管理**: `KnowFlowAgentState`（TypedDict），通过工具直接操作 `runtime.state`
-- **中间件**: `@dynamic_prompt` 在每次 LLM 调用前动态拼接草稿记忆 + 知识记忆 + 终止提示
-- **Marker 系统**: chunk 通过 `[cN]` marker 引用，Agent 无法直接接触真实 chunk_id
+- **中间件**: `@dynamic_prompt` 注入 Knowledge Memory；`@after_model` 监测 `invalid_tool_calls` 并要求模型重新生成合法工具参数
+- **Slot 工作流**: 先规划 answer slots，再按 slot 检索、写入 slot memory，final 前读取 final slot memory
+- **Marker 系统**: chunk 通过 `cN` marker 引用，Agent 无法直接接触真实 chunk_id
 - **去重**: 批量 few-shot LLM 语义去重，单次调用判断所有新子问题
-- **消息清理**: `write_answer` 中清空旧 ToolMessage 内容，释放上下文空间
+- **消息清理**: `write_slot_answers` 成功后替换 raw search ToolMessage，释放上下文空间
 - **知识记忆**: 可选 Phase 2，独立 Chroma collection，向量相似度查询，级联删除
 
 ### 详细设计
 
-参见 [Agentic RAG 流水线优化设计](superpowers/specs/2026-06-30-agentic-rag-design.md)。
+参见 [Agentic RAG 槽位驱动修复设计](superpowers/specs/2026-07-07-agentic-rag-slot-repair-design.md)。

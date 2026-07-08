@@ -1,6 +1,5 @@
 import asyncio
 import re
-import unicodedata
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
@@ -84,25 +83,10 @@ def _build_search_results_xml(
 # ---------------------------------------------------------------------------
 
 _SLOT_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-_ALLOWED_ANSWER_PUNCTUATION = {"，", "。"}
 
 
 def _tool_message(content: str, runtime: Any) -> list[ToolMessage]:
     return [ToolMessage(content=content, tool_call_id=runtime.tool_call_id)]
-
-
-def _invalid_answer_punctuation(answer: str) -> list[str]:
-    invalid: list[str] = []
-    seen: set[str] = set()
-    for char in answer:
-        category = unicodedata.category(char)
-        if char in {"\n", "\r", "\t"} or (
-            category[:1] in {"P", "S"} and char not in _ALLOWED_ANSWER_PUNCTUATION
-        ):
-            if char not in seen:
-                seen.add(char)
-                invalid.append(char)
-    return invalid
 
 
 def _append_exit_prompt_if_exhausted(content: str, remaining_searches: int) -> str:
@@ -192,21 +176,6 @@ def make_write_slot_answers():
                     "write_rejections": _rejection_delta("invalid_args"),
                     "messages": _tool_message(
                         f"Error: answered slot_id={slot_id} requires at least one marker.",
-                        runtime,
-                    ),
-                })
-
-            invalid_chars = _invalid_answer_punctuation(str(answer))
-            if invalid_chars:
-                return Command(update={
-                    "write_rejections": _rejection_delta("invalid_args"),
-                    "messages": _tool_message(
-                        (
-                            f"Error: answer for slot_id={slot_id} "
-                            "只能使用中文逗号，和中文句号。作为标点，"
-                            "禁止引号，反斜杠，冒号，分号，括号，方括号，"
-                            "尖括号，项目符号，Markdown，XML，JSON 片段。"
-                        ),
                         runtime,
                     ),
                 })

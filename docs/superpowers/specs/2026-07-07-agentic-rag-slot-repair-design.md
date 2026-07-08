@@ -385,6 +385,7 @@ def write_slot_answers(
 - 每个 marker 必须来自当前 active evidence map。
 - 如果启用严格校验，marker 的 `candidate_slots` 必须包含对应 `slot_id`。
 - 工具原子化：任一数组长度不一致、slot 不存在、marker 不存在或状态非法，则整批拒绝写入。
+- `write_slot_answers` 不因为已解析成功的 `answer` 含引号、反斜杠、斜杠或其他标点而拒绝写入；这些字符的限制属于 prompt/docstring 的 JSON 生成预防，不属于工具函数体内的业务校验。
 
 返回只给短确认，不返回完整草稿：
 
@@ -394,7 +395,28 @@ def write_slot_answers(
 
 write 后继续清理 raw search ToolMessage，保留当前的上下文控制思路。
 
-### 5.5 新增 read_slot_memory 工具
+### 5.5 invalid_tool_calls 硬防御
+
+LangChain 在生成 `AIMessage` 时会尝试解析 provider 返回的 tool
+`function.arguments`。解析成功的调用进入 `AIMessage.tool_calls`；JSON 解析失败的调用进入
+`AIMessage.invalid_tool_calls`。默认 agent 路由只看 `tool_calls`，因此只有
+`invalid_tool_calls` 时可能被误判为“没有工具调用”并提前结束。
+
+新增 `guard_invalid_tool_calls` middleware：
+
+- 使用 `@after_model(can_jump_to=["model"])`，在模型输出后、路由结束前执行。
+- 监测 `upsert_answer_slots`、`search_knowledge_base`、`write_slot_answers`、`read_slot_memory`
+  的 `invalid_tool_calls`。
+- 为每个可识别的失败调用插入短 `ToolMessage(status="error")`，并返回
+  `jump_to="model"`。
+- ToolMessage 只包含最小动态信息：`tool`、截断后的 `error`；只有没有 error 时才给截断
+  `args_preview`。不回灌完整 raw args、chunk、slot memory 或 stack trace。
+- 固定修正指令为：重新调用同一个工具，生成合法 JSON arguments，不要输出最终回答。
+
+`agentic_system.md` 和 `write_slot_answers` docstring 继续保留 answer 标点限制，这是为了提高首次生成合法 JSON
+的概率；`guard_invalid_tool_calls` 是解析失败后的硬防御。
+
+### 5.6 新增 read_slot_memory 工具
 
 把“读取草稿记忆”独立成 tool，按需读取。
 
@@ -438,7 +460,7 @@ final 前规则：
 - 不主动计算、扩展或给建议；例如用户未明确询问总额或预算时，不根据“天数 × 单价”主动计算合计金额。
 - 不写证据中未明确出现的泛化建议、材料清单、风险提醒或相邻流程。
 
-### 5.6 Slot memory card 尺度
+### 5.7 Slot memory card 尺度
 
 由于 write 后会清空 raw search result，`answers` 不能写得过短。每个 slot answer 是
 slot memory card，必须足够支撑最终回答。
@@ -473,7 +495,7 @@ answer = "L3-L4 员工可审批团队内低风险流程，但不可审批本人�
 markers = ["c4", "c5"]
 ```
 
-### 5.7 Agentic system prompt 重设计
+### 5.8 Agentic system prompt 重设计
 
 `configs/prompts/agentic_system.md` 需要从“自由研究型 agent 指令”重设计为
 “槽位状态机指令”。目标不是让模型自由决定是否拆分，而是让模型按固定阶段完成：
@@ -624,7 +646,7 @@ few-shot 示例必须覆盖：
 原因：这是相邻流程，不是该问题的直接诉求。
 ```
 
-### 5.8 Agentic system prompt XML 标签说明
+### 5.9 Agentic system prompt XML 标签说明
 
 `configs/prompts/agentic_system.md` 必须定义本设计新增或改造的 XML 标签，避免模型误读
 tool 返回内容。
@@ -669,7 +691,7 @@ Prompt 中还必须说明：
 - `runtime` 由系统自动注入，agent 不得传入。
 - `write_slot_answers` 不返回完整草稿，需要查看状态时调用 `read_slot_memory`。
 
-### 5.9 BM25 查询重写 prompt 改为 few-shot
+### 5.10 BM25 查询重写 prompt 改为 few-shot
 
 当前 `configs/prompts/rewrite_bm25.md` 是纯规则 prompt，要求小模型提取 2-4 个关键词。
 在 slot_question 变成槽位级检索输入后，重写输入会更短、更聚焦，但也更依赖小模型保留关键约束。
@@ -742,6 +764,9 @@ read_slot_memory(final)
        ↓
 Final answer
 ```
+
+任一模型轮次如果产生 `invalid_tool_calls`，`guard_invalid_tool_calls` 会在路由结束前插入短错误
+ToolMessage，并跳回 model 要求重新生成合法 tool arguments。
 
 关键收敛规则：
 
@@ -908,8 +933,9 @@ role_self_approval_constraint
 | 文件 | 明确改动内容 |
 |---|---|
 | `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
-| `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入 |
-| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools，停止注册旧 index-based `write_answer`；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
+| `src/knowflow/agentic_rag/middleware.py` | 保留 `@dynamic_prompt` 注入 Knowledge Memory；新增 `@after_model` invalid tool-call guard，监测已注册 tool 的 `invalid_tool_calls`，插入短错误 ToolMessage 并 `jump_to="model"` |
+| `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入和 answer JSON 安全约束；工具函数体不因已解析成功的 answer 标点拒绝写入 |
+| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools 和两个 middleware；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
 | `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
 | `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
@@ -955,6 +981,7 @@ role_self_approval_constraint
 18. Agentic system prompt 明确 final answer 必须回到用户原始问题整合表达，不暴露 slot 结构。
 19. Agentic system prompt 明确 final answer 采用短、准、少发挥风格，不主动计算或补充证据外建议。
 20. Agentic system prompt 和 `write_slot_answers` docstring 明确 answer 标点限制，避免复杂转义字符导致 tool args JSON 解析失败。
+21. `guard_invalid_tool_calls` 对已注册 tool 的 `invalid_tool_calls` 返回短错误 ToolMessage 和 `jump_to="model"`，未知 tool 不触发循环。
 
 集成测试：
 

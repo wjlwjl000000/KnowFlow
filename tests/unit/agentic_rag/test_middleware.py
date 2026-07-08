@@ -1,4 +1,10 @@
-from knowflow.agentic_rag.middleware import build_system_prompt
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages.tool import invalid_tool_call
+
+from knowflow.agentic_rag.middleware import (
+    build_system_prompt,
+    guard_invalid_tool_calls,
+)
 from knowflow.agentic_rag.models import AgenticRAGContext
 
 
@@ -54,3 +60,59 @@ class TestBuildSystemPrompt:
         result = build_system_prompt("BASE_PROMPT", state, _make_context())
         assert "BASE_PROMPT" in result
         assert "<knowledge_memories>" not in result
+
+
+class TestGuardInvalidToolCalls:
+    def test_retries_known_tool_invalid_json_with_short_feedback(self) -> None:
+        long_bad_args = '{"answers":["' + ("无效内容" * 80) + '"]'
+        state = {
+            "messages": [
+                AIMessage(
+                    content="",
+                    invalid_tool_calls=[
+                        invalid_tool_call(
+                            name="write_slot_answers",
+                            id="call_bad_json",
+                            args=long_bad_args,
+                            error="Expecting comma delimiter: line 1 column 42 (char 41)",
+                        )
+                    ],
+                )
+            ]
+        }
+
+        result = guard_invalid_tool_calls.after_model(state, runtime=None)
+
+        assert result is not None
+        assert result["jump_to"] == "model"
+        [message] = result["messages"]
+        assert isinstance(message, ToolMessage)
+        assert message.tool_call_id == "call_bad_json"
+        assert message.name == "write_slot_answers"
+        assert message.status == "error"
+        assert "工具参数 JSON 解析失败" in message.content
+        assert "tool=write_slot_answers" in message.content
+        assert "Expecting comma delimiter" in message.content
+        assert "请重新调用同一个工具" in message.content
+        assert "不要输出最终回答" in message.content
+        assert "无效内容" * 20 not in message.content
+        assert len(message.content) < 220
+
+    def test_ignores_unknown_invalid_tool_call(self) -> None:
+        state = {
+            "messages": [
+                AIMessage(
+                    content="",
+                    invalid_tool_calls=[
+                        invalid_tool_call(
+                            name="unknown_tool",
+                            id="call_unknown",
+                            args="{",
+                            error="JSON error",
+                        )
+                    ],
+                )
+            ]
+        }
+
+        assert guard_invalid_tool_calls.after_model(state, runtime=None) is None

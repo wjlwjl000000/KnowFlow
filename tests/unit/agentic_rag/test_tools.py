@@ -443,7 +443,7 @@ class TestWriteSlotAnswers:
         assert result.update["marker_to_chunk_id"] == {}
         assert "<slot_memory" not in result.update["messages"][0].content
 
-    def test_rejects_answer_with_json_unsafe_punctuation(self) -> None:
+    def test_accepts_parsed_answer_with_json_unsafe_punctuation(self) -> None:
         state: dict = {
             "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
@@ -468,9 +468,10 @@ class TestWriteSlotAnswers:
             runtime=runtime,
         )
 
-        assert "answer_slots" not in result.update
-        assert result.update["write_rejections"] == {"invalid_args": 1}
-        assert "只能使用中文逗号，和中文句号。" in result.update["messages"][0].content
+        slot = result.update["answer_slots"]["slot_one"]
+        assert slot["status"] == "answered"
+        assert slot["answer"] == '需要主管审批，禁止使用"JSON"或A\\B格式。'
+        assert result.update["marker_to_chunk_id"] == {}
 
     def test_replaces_search_tool_messages_after_successful_write(self) -> None:
         search_message = ToolMessage(

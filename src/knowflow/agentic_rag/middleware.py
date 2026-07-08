@@ -1,7 +1,19 @@
-from langchain.agents.middleware import dynamic_prompt
+from typing import Any
+
+from langchain.agents.middleware import after_model, dynamic_prompt
+from langchain_core.messages import AIMessage, ToolMessage
 
 from knowflow.agentic_rag.models import AgenticRAGContext
 from knowflow.agentic_rag.prompts import format_memories_xml
+
+_AGENTIC_RAG_TOOL_NAMES = {
+    "upsert_answer_slots",
+    "search_knowledge_base",
+    "write_slot_answers",
+    "read_slot_memory",
+}
+_MAX_INVALID_TOOL_ERROR_CHARS = 80
+_MAX_INVALID_TOOL_ARGS_PREVIEW_CHARS = 80
 
 
 def build_system_prompt(
@@ -29,3 +41,61 @@ def inject_draft_memory(request):
         state=request.state,
         context=request.runtime.context,
     )
+
+
+def _compact_feedback_value(value: Any, limit: int) -> str:
+    compacted = " ".join(str(value).split())
+    if len(compacted) <= limit:
+        return compacted
+    return compacted[: limit - 1] + "…"
+
+
+def _invalid_tool_call_feedback(tool_name: str, error: Any, args: Any) -> str:
+    parts = [
+        "工具参数 JSON 解析失败。",
+        f"tool={tool_name}。",
+    ]
+    if error:
+        parts.append(
+            f"error={_compact_feedback_value(error, _MAX_INVALID_TOOL_ERROR_CHARS)}。"
+        )
+    elif args:
+        parts.append(
+            "args_preview="
+            f"{_compact_feedback_value(args, _MAX_INVALID_TOOL_ARGS_PREVIEW_CHARS)}。"
+        )
+    parts.append("请重新调用同一个工具并生成合法 JSON arguments。不要输出最终回答。")
+    return "".join(parts)
+
+
+@after_model(can_jump_to=["model"])
+def guard_invalid_tool_calls(state: dict, runtime) -> dict[str, Any] | None:
+    """Send invalid tool-call JSON parse failures back to the model for repair."""
+    messages = state.get("messages", [])
+    last_ai_message = next(
+        (message for message in reversed(messages) if isinstance(message, AIMessage)),
+        None,
+    )
+    if not last_ai_message or not last_ai_message.invalid_tool_calls:
+        return None
+
+    error_messages: list[ToolMessage] = []
+    for invalid_call in last_ai_message.invalid_tool_calls:
+        tool_name = invalid_call.get("name") or ""
+        tool_call_id = invalid_call.get("id")
+        if tool_name not in _AGENTIC_RAG_TOOL_NAMES or not tool_call_id:
+            continue
+        error_messages.append(ToolMessage(
+            content=_invalid_tool_call_feedback(
+                tool_name,
+                invalid_call.get("error"),
+                invalid_call.get("args"),
+            ),
+            tool_call_id=tool_call_id,
+            name=tool_name,
+            status="error",
+        ))
+
+    if not error_messages:
+        return None
+    return {"messages": error_messages, "jump_to": "model"}
