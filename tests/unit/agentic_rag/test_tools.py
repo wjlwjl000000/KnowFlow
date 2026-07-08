@@ -11,6 +11,7 @@ from knowflow.agentic_rag.tools import (
     make_read_slot_memory,
     make_search_knowledge_base,
     make_upsert_answer_slots,
+    make_write_answer,
     make_write_slot_answers,
 )
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
@@ -73,6 +74,7 @@ class TestToolSchemas:
             ),
             make_write_slot_answers(),
             make_read_slot_memory(),
+            make_write_answer(),
         ]
 
         for tool_fn in tools:

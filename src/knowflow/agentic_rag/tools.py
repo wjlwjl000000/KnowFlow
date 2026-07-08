@@ -466,7 +466,7 @@ def make_write_answer():
         indexes: list[int],
         answers: list[str],
         markers: list[list[str]],
-        runtime: Any,
+        runtime: ToolRuntime,
     ) -> Command:
         """记录检索结果：对指定索引的子问题写入答案，并关联引用的 chunk marker。
 
