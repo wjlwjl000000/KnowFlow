@@ -67,6 +67,15 @@ class TestLoadStaticPrompt:
         assert "多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释" in prompt
         assert "你去上海拜访客户时，住宿标准是 500 元/晚" in prompt
 
+    def test_final_rules_require_evaluation_friendly_answer_style(self) -> None:
+        prompt = load_static_prompt()
+
+        assert "最终回答以短、准、少发挥为默认风格" in prompt
+        assert "只允许做回答原问题所必需的确定性一步推理" in prompt
+        assert "不要主动计算、扩展或给建议" in prompt
+        assert "用户未明确询问总额或费用预算时，不要主动计算合计金额" in prompt
+        assert "不要写证据中未明确出现的泛化建议、材料清单、风险提醒或相邻流程" in prompt
+
 
 class TestExitPrompt:
     def test_contains_key_instructions(self) -> None:
@@ -83,6 +92,7 @@ class TestExitPrompt:
         assert "只允许调用 read_slot_memory(mode=\"final\")" in exit_prompt
         assert "未完成的 required slots 必须写入 <unanswerable>" in exit_prompt
         assert "必须回答用户原始问题，而不是按 slot 清单复述" in exit_prompt
+        assert "保持短、准、少发挥" in exit_prompt
 
 
 class TestBM25RewritePrompt:

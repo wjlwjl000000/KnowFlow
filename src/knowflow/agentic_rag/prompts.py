@@ -19,6 +19,7 @@ _EXIT_PROMPT = """
 - 如果还没有读取 final slot memory，只允许调用 read_slot_memory(mode="final")。
 - 如果已经读取 final slot memory，必须直接从 final slot memory 生成最终回答。
 - 必须回答用户原始问题，而不是按 slot 清单复述。
+- 保持短、准、少发挥；只允许做回答原问题所必需的确定性一步推理。
 - 未完成的 required slots 必须写入 <unanswerable>，原因说明为证据不足。
 
 </exit_prompt>"""

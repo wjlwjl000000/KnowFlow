@@ -434,6 +434,9 @@ final 前规则：
 - 不允许直接从 raw search result 或未写入 slot memory 的 chunk 合成最终回答。
 - slot memory 是内部证据账本，不是最终回答大纲；最终答案必须回到用户原始问题的问法、身份、条件和输出意图。
 - 多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释，不得按 slot_id / slot_question / 子问题清单机械复述。
+- 最终回答采用评估友好风格：短、准、少发挥；只允许做回答原问题所必需的确定性一步推理。
+- 不主动计算、扩展或给建议；例如用户未明确询问总额或预算时，不根据“天数 × 单价”主动计算合计金额。
+- 不写证据中未明确出现的泛化建议、材料清单、风险提醒或相邻流程。
 
 ### 5.6 Slot memory card 尺度
 
@@ -504,7 +507,7 @@ markers = ["c4", "c5"]
 - `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`，并说明 final 要整合回答原始问题而不是复述 slot 结构。
 - `XML Tags`：定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>`。
 - `Few-shot Examples`：用项目内案例演示正确和错误拆分。
-- `Final Answer Format`：保持 `<answerable>` / `<unanswerable>` 输出格式。
+- `Final Answer Format`：保持 `<answerable>` / `<unanswerable>` 输出格式，并约束最终回答短、准、少发挥。
 
 #### 5.7.2 Workflow State Machine
 
@@ -529,6 +532,7 @@ Prompt 中必须明确以下状态机：
 - 如果当前上下文没有 final slot memory，只允许调用 `read_slot_memory("final")` 读取最终槽位记忆。
 - 最终回答必须基于 final slot memory；未完成的 required slot 只能按证据不足处理。
 - 即使因 `exit_prompt` 结束，最终回答仍必须回答用户原始问题，而不是按 slot 清单复述。
+- 即使因 `exit_prompt` 结束，最终回答仍保持短、准、少发挥，不主动计算或补充证据外建议。
 
 禁止规则：
 
@@ -743,6 +747,7 @@ Final answer
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
 - final answer 不得按 slot 清单机械分段；多个 required slot 共同回答同一用户问题时应合并表达。
+- final answer 只允许必要的一步确定性推理，不主动推导合计金额、材料清单、风险提醒或相邻流程。
 
 ## 7. 上下文预算
 
@@ -943,6 +948,7 @@ role_self_approval_constraint
 16. Agentic system prompt 明确 `exit_prompt` 终止规则：禁止继续 search，只能基于 final slot memory 回答。
 17. 文档明确检索入口只有 slot；无法拆解的问题必须建成一个 required slot。
 18. Agentic system prompt 明确 final answer 必须回到用户原始问题整合表达，不暴露 slot 结构。
+19. Agentic system prompt 明确 final answer 采用短、准、少发挥风格，不主动计算或补充证据外建议。
 
 集成测试：
 
