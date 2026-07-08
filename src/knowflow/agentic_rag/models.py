@@ -1,5 +1,5 @@
 from operator import add
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 from langchain.agents import AgentState
@@ -87,11 +87,16 @@ class KnowFlowAgentState(AgentState):
     early_final_blocked: bool
 
 
-class AgenticRAGContext(TypedDict):
-    """Runtime context passed to Agentic RAG middleware."""
+class AgenticRAGContext(BaseModel):
+    """Runtime context passed to Agentic RAG middleware.
+
+    Uses BaseModel (not TypedDict) so LangGraph can properly serialize
+    the context through Pydantic during graph execution, avoiding
+    ``PydanticSerializationUnexpectedValue`` warnings.
+    """
 
     question: str
-    knowledge_memories: list[dict] | None
+    knowledge_memories: list[dict] | None = None
 
 
 class FinalAnswer(BaseModel):

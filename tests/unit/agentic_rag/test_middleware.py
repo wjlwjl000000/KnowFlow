@@ -1,4 +1,5 @@
 from knowflow.agentic_rag.middleware import build_system_prompt
+from knowflow.agentic_rag.models import AgenticRAGContext
 
 
 def _make_state(
@@ -16,11 +17,11 @@ def _make_state(
 def _make_context(
     question: str = "测试问题",
     knowledge_memories: list | None = None,
-) -> dict:
-    ctx: dict = {"question": question}
-    if knowledge_memories is not None:
-        ctx["knowledge_memories"] = knowledge_memories
-    return ctx
+) -> AgenticRAGContext:
+    return AgenticRAGContext(
+        question=question,
+        knowledge_memories=knowledge_memories,
+    )
 
 
 class TestBuildSystemPrompt:
