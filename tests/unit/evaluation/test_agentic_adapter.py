@@ -7,7 +7,7 @@ from knowflow.evaluation.experiment import agentic_rag_task
 from knowflow.evaluation.models import AgenticTaskOutput
 
 
-def test_agentic_adapter_combines_answerable_and_unanswerable() -> None:
+def test_agentic_adapter_combines_answerable_and_unanswerable(capsys) -> None:
     service = Mock()
     service.ask = AsyncMock(
         return_value=Mock(
@@ -23,6 +23,7 @@ def test_agentic_adapter_combines_answerable_and_unanswerable() -> None:
     assert result["answer"] == "可以回答的部分。\n无法回答的部分。"
     assert result["sources"] == ["source1"]
     assert result["cache_hit_rate"] == 0.75
+    assert capsys.readouterr().out == ""
 
 
 def test_agentic_task_output_rejects_postponed_metric_fields() -> None:

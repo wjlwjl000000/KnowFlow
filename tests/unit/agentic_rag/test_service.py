@@ -170,6 +170,78 @@ class TestAgenticRAGService:
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
+    def test_ask_only_prints_aggregate_cache_log(
+        self,
+        mock_chat_openai,
+        mock_create_agent,
+        mock_retrieval_service,
+        mock_llm,
+        agentic_config,
+        capsys,
+    ) -> None:
+        mock_agent = MagicMock()
+        mock_agent.ainvoke = AsyncMock(
+            return_value={
+                "messages": [
+                    AIMessage(
+                        content="<final_answer><answerable>answer</answerable></final_answer>",
+                        usage_metadata={
+                            "input_tokens": 100,
+                            "output_tokens": 20,
+                            "total_tokens": 120,
+                            "input_token_details": {"cache_read": 40},
+                        },
+                    ),
+                    AIMessage(
+                        content="",
+                        usage_metadata={
+                            "input_tokens": 300,
+                            "output_tokens": 30,
+                            "total_tokens": 330,
+                            "input_token_details": {"cache_read": 210},
+                        },
+                    ),
+                ],
+                "answer_slots": {},
+                "source_pool": [],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 3,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
+            }
+        )
+        mock_create_agent.return_value = mock_agent
+
+        svc = AgenticRAGService(
+            retrieval_service=mock_retrieval_service,
+            llm=mock_llm,
+            config=agentic_config,
+            retriever_config=MagicMock(),
+        )
+
+        result = asyncio.run(svc.ask("test question"))
+        captured = capsys.readouterr()
+
+        assert result.answerable == "answer"
+        assert captured.out.strip() == (
+            "[cache] summary: calls=2 total_input=400 total_cached=250 "
+            "total_output=50 cache_hit_rate=62.5%"
+        )
+        assert "[cache] call#" not in captured.out
+        assert "[ask]" not in captured.out
+        assert "[parse]" not in captured.out
+        assert "HEALTH" not in captured.out
+        assert svc.last_cache_stats == {
+            "calls": 2,
+            "input_tokens": 400,
+            "cached_tokens": 250,
+            "output_tokens": 50,
+            "cache_hit_rate": 62.5,
+        }
+
+    @patch("knowflow.agentic_rag.service.create_agent")
+    @patch("knowflow.agentic_rag.service.ChatOpenAI")
     def test_ask_returns_final_answer_with_sources_and_citations(
         self,
         mock_chat_openai,

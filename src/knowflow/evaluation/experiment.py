@@ -46,17 +46,6 @@ def agentic_rag_task(
     cache_hit_rate = cache_stats.get("cache_hit_rate")
     hit_rate = cache_hit_rate / 100 if cache_hit_rate is not None else None
 
-    ans_preview = result.answerable[:100] if result.answerable else ""
-    sources_n = len(result.sources or [])
-    unans = "set" if result.unanswerable else "None"
-    print(
-        f"[eval] answer_len={len(result.answerable)}, "
-        f"answer_preview={ans_preview!r}, "
-        f"unanswerable={unans}, "
-        f"sources={sources_n}, "
-        f"cache_hit={hit_rate}"
-    )
-
     return AgenticTaskOutput(
         answer="\n".join(answer_parts),
         sources=result.sources,

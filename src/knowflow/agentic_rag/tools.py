@@ -419,7 +419,6 @@ def make_search_knowledge_base(
                 ]
             )
         except Exception as e:
-            print(f"[search_knowledge_base] retrieval failed: {e}")
             return Command(update={
                 "remaining_searches": new_remaining,
                 "marker_to_chunk_id": {},
@@ -577,7 +576,6 @@ def make_write_answer():
             })
 
         except Exception as e:
-            print(f"[write_answer] failed: {e}")
             return Command(update={
                 "messages": [
                     ToolMessage(
