@@ -4,7 +4,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage
 
-from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState
+from knowflow.agentic_rag.models import (
+    AgenticRAGContext,
+    FinalAnswer,
+    KnowFlowAgentState,
+)
 from knowflow.agentic_rag.service import AgenticRAGService
 from knowflow.config import AgenticRAGConfig, KnowledgeMemoryConfig
 
@@ -108,6 +112,7 @@ class TestAgenticRAGService:
             "read_slot_memory",
         }
         assert call_kwargs["state_schema"] == KnowFlowAgentState
+        assert call_kwargs["context_schema"] == AgenticRAGContext
         assert len(call_kwargs["middleware"]) == 1
 
     @patch("knowflow.agentic_rag.service.create_agent")

@@ -894,7 +894,7 @@ role_self_approval_constraint
 |---|---|
 | `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
 | `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入 |
-| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools，停止注册旧 index-based `write_answer`；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
+| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools，停止注册旧 index-based `write_answer`；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
 | `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
 | `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |

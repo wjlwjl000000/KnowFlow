@@ -1,5 +1,5 @@
 from operator import add
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field
 from langchain.agents import AgentState
@@ -85,6 +85,13 @@ class KnowFlowAgentState(AgentState):
     next_marker_index: int
     write_rejections: Annotated[dict[str, int], _merge_write_rejections]
     early_final_blocked: bool
+
+
+class AgenticRAGContext(TypedDict):
+    """Runtime context passed to Agentic RAG middleware."""
+
+    question: str
+    knowledge_memories: list[dict] | None
 
 
 class FinalAnswer(BaseModel):

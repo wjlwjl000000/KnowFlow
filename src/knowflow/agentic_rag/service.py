@@ -7,7 +7,12 @@ from langchain_core.messages import HumanMessage
 
 from knowflow.agentic_rag.knowledge_memory import KnowledgeMemoryService
 from knowflow.agentic_rag.middleware import inject_draft_memory
-from knowflow.agentic_rag.models import FinalAnswer, KnowFlowAgentState, WriteRejections
+from knowflow.agentic_rag.models import (
+    AgenticRAGContext,
+    FinalAnswer,
+    KnowFlowAgentState,
+    WriteRejections,
+)
 from knowflow.agentic_rag.prompts import load_static_prompt
 from knowflow.agentic_rag.tools import (
     make_read_slot_memory,
@@ -90,6 +95,7 @@ class AgenticRAGService:
             tools=[upsert_tool, search_tool, write_tool, read_tool],
             system_prompt=load_static_prompt(),
             state_schema=KnowFlowAgentState,
+            context_schema=AgenticRAGContext,
             middleware=[inject_draft_memory],
         )
 
