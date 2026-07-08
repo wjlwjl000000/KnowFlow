@@ -4,6 +4,10 @@ import os
 import warnings
 warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*")
 warnings.filterwarnings("ignore", category=FutureWarning, module="google.api_core")
+# LangGraph ToolRuntime 创建时泛型参数 ContextT default=None，
+# 导致 Pydantic serializer 期望 None 但收到实际 context 值。
+# OpenInference tracing 序列化时触发此 warning，不影响功能。
+warnings.filterwarnings("ignore", message=r"Pydantic serializer warnings:")
 
 from pathlib import Path
 
