@@ -57,6 +57,16 @@ class TestLoadStaticPrompt:
         assert "保持 Slot Planning Rules 通用" in prompt
         assert "不要扩展到突然离职、交接、权限回收、IT 账号处理" in prompt
 
+    def test_final_rules_require_synthesizing_original_question(self) -> None:
+        prompt = load_static_prompt()
+
+        assert "final answer 必须回到 `<user_question>`" in prompt
+        assert "slot memory 是内部证据账本，不是最终回答大纲" in prompt
+        assert "不得暴露 slot_id、slot_question" in prompt
+        assert "不得按子问题逐条机械复述" in prompt
+        assert "多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释" in prompt
+        assert "你去上海拜访客户时，住宿标准是 500 元/晚" in prompt
+
 
 class TestExitPrompt:
     def test_contains_key_instructions(self) -> None:
@@ -72,6 +82,7 @@ class TestExitPrompt:
         assert "不得从 raw search results 生成 final answer" in exit_prompt
         assert "只允许调用 read_slot_memory(mode=\"final\")" in exit_prompt
         assert "未完成的 required slots 必须写入 <unanswerable>" in exit_prompt
+        assert "必须回答用户原始问题，而不是按 slot 清单复述" in exit_prompt
 
 
 class TestBM25RewritePrompt:

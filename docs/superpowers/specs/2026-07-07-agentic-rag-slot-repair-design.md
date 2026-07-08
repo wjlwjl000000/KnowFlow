@@ -432,6 +432,8 @@ final 前规则：
 - agent 必须调用 `read_slot_memory("final")`。
 - final answer 只能从 final slot memory 合成。
 - 不允许直接从 raw search result 或未写入 slot memory 的 chunk 合成最终回答。
+- slot memory 是内部证据账本，不是最终回答大纲；最终答案必须回到用户原始问题的问法、身份、条件和输出意图。
+- 多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释，不得按 slot_id / slot_question / 子问题清单机械复述。
 
 ### 5.6 Slot memory card 尺度
 
@@ -499,7 +501,7 @@ markers = ["c4", "c5"]
 - `Slot Planning Rules`：定义 required/optional slot，说明如何从用户问题提取显式约束。
 - `Search Rules`：只检索 required pending slots；检索入口只有 slot。
 - `Write Slot Memory Rules`：定义 slot memory card 的信息密度、引用 marker、无法回答写法。
-- `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`。
+- `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`，并说明 final 要整合回答原始问题而不是复述 slot 结构。
 - `XML Tags`：定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>`。
 - `Few-shot Examples`：用项目内案例演示正确和错误拆分。
 - `Final Answer Format`：保持 `<answerable>` / `<unanswerable>` 输出格式。
@@ -516,7 +518,7 @@ Prompt 中必须明确以下状态机：
 5. 调用 read_slot_memory("status")
 6. 若仍有 required pending slot，继续 search/write，或标注 unanswerable
 7. required slots 全部 answered/unanswerable 后，调用 read_slot_memory("final")
-8. 只基于 final slot memory 生成最终 XML 回答
+8. 只基于 final slot memory 生成最终 XML 回答，并把 slot 证据整合为对原始问题的一体化回答
 ```
 
 特殊终止：
@@ -526,6 +528,7 @@ Prompt 中必须明确以下状态机：
 - 出现 `exit_prompt` 后不得新增 slot，也不得再根据 raw search result 扩写答案。
 - 如果当前上下文没有 final slot memory，只允许调用 `read_slot_memory("final")` 读取最终槽位记忆。
 - 最终回答必须基于 final slot memory；未完成的 required slot 只能按证据不足处理。
+- 即使因 `exit_prompt` 结束，最终回答仍必须回答用户原始问题，而不是按 slot 清单复述。
 
 禁止规则：
 
@@ -649,6 +652,7 @@ tool 返回内容。
 - `<slot_memory>` 是 `read_slot_memory` 返回的草稿记忆。
 - `status` 只允许 `pending`、`answered`、`unanswerable`。
 - final answer 只能基于 `read_slot_memory("final")` 返回的 slot memory 合成。
+- `<slot_memory>` 的顺序和字段只用于证据约束，不决定最终答案结构；final 不暴露 `slot_id`、`slot_question`、marker 或“子问题/slot”字样。
 
 Prompt 中还必须说明：
 
@@ -738,6 +742,7 @@ Final answer
 - 出现 `exit_prompt` 后禁止继续检索，直接读取或使用 final slot memory 生成最终回答。
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
+- final answer 不得按 slot 清单机械分段；多个 required slot 共同回答同一用户问题时应合并表达。
 
 ## 7. 上下文预算
 
@@ -937,6 +942,7 @@ role_self_approval_constraint
 15. Agentic system prompt 明确 simple fact slot 写入尺度为 180-300 字。
 16. Agentic system prompt 明确 `exit_prompt` 终止规则：禁止继续 search，只能基于 final slot memory 回答。
 17. 文档明确检索入口只有 slot；无法拆解的问题必须建成一个 required slot。
+18. Agentic system prompt 明确 final answer 必须回到用户原始问题整合表达，不暴露 slot 结构。
 
 集成测试：
 
