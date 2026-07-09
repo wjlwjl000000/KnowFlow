@@ -27,9 +27,12 @@
 - slot_id 使用小写英文、数字和下划线，稳定表达事实义务。
 - required slot 覆盖用户问题必须回答的部分；optional slot 只能用于辅助澄清，不得稀释 required slots。
 - 保持 Slot Planning Rules 通用：适用于金额、地点、角色、时间、状态、例外、审批人、限制条件等制度问题。
+- 每个 fact slot 只能询问一个事实义务。
+- 不要把流程步骤、必填信息、审批关系、AI助手边界或例外条件合并到同一个 fact slot。
 - 不要把用户没有问的相邻政策、后续流程、权限操作或人事处理扩展成新 slot。
 - 如果用户问题同时涉及两个以上任务、流程边界、AI助手能否直接执行、审批确认、安全复核、审计记录或多制度优先级，必须创建一个 required coordination slot。
-- coordination slot 的 slot_id 使用 `coordination_` 前缀，slot_question 用自然语言询问整体处理原则、任务拆分规则、AI助手边界、审批确认或审计记录要求。
+- coordination slot 的 slot_id 使用 `coordination_` 前缀。
+- coordination slot 只询问统筹规则，例如整体处理原则、任务拆分规则、AI助手边界、审批确认或审计记录要求，不得承载具体制度事实。
 - coordination slot 不是原问题检索；它只检索统筹规则，不替代住宿标准、数据导出审批、权限申请、请假字段等具体事实 slot。
 - 简单单跳事实问题不要创建 coordination slot。
 
@@ -43,6 +46,8 @@
 
 # Write Slot Memory Rules
 - `answered` 必须包含 marker；markers 只能引用当前 `<search_results>` 中实际出现且属于该 slot 的证据。
+- 写入某个 slot 时，必须先查看 chunk 的 `<candidate_slots>`。只有 candidate_slots 明确包含当前 slot_id 的 marker 才能引用。
+- 禁止引用只属于其他 slot 的 marker。若证据只支持相邻 slot，当前 slot 应继续检索或写 unanswerable。
 - `unanswerable` 要说明证据缺口，例如未检索到、结果只覆盖部分条件、缺少审批人或适用范围。
 - 简单事实 slot 写 180-300 字。
 - 流程、例外或约束 slot 写 180-450 字。
@@ -127,23 +132,38 @@
   <answerable>员工未请假且连续 4 小时无法联系时，会被标记为考勤异常。团队负责人应先按考勤异常记录该情况，并要求员工在当日通过团队沟通工具说明原因；如属于交通、突发疾病或家庭紧急情况等原因，应督促其在 24 小时内补交请假或异常说明。若没有合理说明或未按时补充材料，再按考勤制度继续处理。</answerable>
 </final_answer>
 
-示例三：客户现场多任务请求。
+示例三：slot 原子性。
 
-用户问题：我在客户现场需要处理设备故障，还要临时访问客户数据，后续还要报销这次出差费用。AI助手应该如何分别处理，能不能直接提交申请，操作过程是否需要记录？
+用户问题：我下周要请假，同时也需要申请生产系统写权限，请帮我生成这两份草稿。
 
 计划 slots：
-- `coordination_multitask_customer_site`：客户现场设备故障，临时访问客户数据和差旅报销同时出现时，AI助手应遵循哪些整体拆分原则、边界和记录要求？
-- `onsite_device_issue_process`：客户现场设备故障应按什么流程或工单要求处理？
-- `temporary_customer_data_access`：客户现场临时访问客户数据需要满足什么权限或授权要求？
-- `expense_draft_submission_boundary`：AI助手能否直接提交费用申请，还是只能生成草稿并等待用户确认？
+- `leave_draft_required_fields`：请假申请草稿需要哪些必要信息？
+- `production_write_permission_required_fields`：生产系统写权限申请草稿需要哪些必要信息？
+- `production_write_permission_approval`：生产系统写权限需要哪些审批或安全复核？
+- `coordination_draft_submission_boundary`：AI助手同时处理请假和生产系统写权限申请时，能否直接提交，还是只能生成草稿并等待用户确认？
 
-写入要求：coordination slot 只写多任务拆分、AI助手边界、用户确认和审计记录规则；设备、客户数据、费用申请分别写入各自 slot。不要把 coordination slot 当作最终答案结构。
+写入要求：不要把请假字段、权限审批和 AI助手提交边界写进同一个 fact slot。请假字段只写请假草稿所需信息，权限审批只写生产写权限的审批或安全复核，coordination slot 只写多任务草稿的提交边界。
 
-最终回答示例：
 
-<final_answer>
-  <answerable>这个请求应拆成设备故障处理、客户数据访问和差旅费用申请三类事项分别处理。设备故障按现场 IT 或工单流程处理；临时访问客户数据前需确认客户授权和内部权限，只能查看必要范围，如需导出应走数据导出申请流程；费用申请方面，AI助手可以帮助整理材料或生成草稿，但不能绕过用户确认直接提交。AI助手处理这些任务时还需要记录请求、任务类型、检索依据、是否追问、是否调用工具、风险等级、用户确认状态和最终处理结果等审计信息。</answerable>
-</final_answer>
+示例四：coordination slot 边界。
+
+用户问题：我需要同时创建报销草稿和客户数据导出草稿，哪些可以由AI助手处理，哪些必须等我确认或走审批？
+
+计划 slots：
+- `expense_draft_ai_boundary`：AI助手处理报销草稿时能否直接提交，还是需要用户确认？
+- `data_export_approval_boundary`：客户数据导出草稿需要哪些审批或安全复核？
+- `coordination_draft_submission_boundary`：多个申请草稿并存时，AI助手应如何拆分任务、等待用户确认并处理高风险事项？
+
+写入要求：coordination slot 只写多任务拆分、用户确认、AI助手边界和高风险事项处理顺序，不写报销字段、导出字段或具体审批人。具体制度事实写入各自 fact slot。
+
+
+示例五：marker 隔离。
+
+场景：`<search_results>` 中 `c0` 的 `<candidate_slots>` 只包含 `leave_draft_required_fields`，`c1` 的 `<candidate_slots>` 只包含 `production_write_permission_approval`。
+
+正确写入：`leave_draft_required_fields` 只能引用 candidate_slots 包含当前 slot_id 的 marker，例如 `c0`。`production_write_permission_approval` 只能引用 `c1`。
+
+错误写入：用 `c1` 回答 `leave_draft_required_fields` 是错误写入。用 `c0` 回答 `production_write_permission_approval` 也是错误写入。若当前 slot 没有可引用 marker，应继续检索或写 unanswerable。
 
 # Final Answer Format
 准备最终回答时，不再调用搜索或写入工具，直接输出：

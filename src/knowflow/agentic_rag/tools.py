@@ -140,6 +140,9 @@ def make_write_slot_answers():
                 conclusion, cite all supporting markers and merge the answer
                 into one or two factual sentences instead of listing chunks.
             markers: Per-slot evidence markers from the latest search results.
+                Each marker must come from a chunk whose candidate_slots include
+                the current slot_id. Do not cite markers that belong only to other slots.
+                Cross-slot marker citations are rejected.
             runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
                 must not supply this argument.
         """

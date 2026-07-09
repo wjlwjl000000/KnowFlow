@@ -83,6 +83,13 @@ class TestToolSchemas:
             assert "runtime" not in schema.get("properties", {})
             assert "runtime" not in schema.get("required", [])
 
+    def test_write_slot_answers_docstring_describes_marker_isolation(self) -> None:
+        docstring = make_write_slot_answers().__doc__ or ""
+
+        assert "candidate_slots" in docstring
+        assert "current slot_id" in docstring
+        assert "Do not cite markers that belong only to other slots" in docstring
+
 
 class TestBuildSearchResultsXML:
     def test_builds_xml_with_candidate_slots(self) -> None:

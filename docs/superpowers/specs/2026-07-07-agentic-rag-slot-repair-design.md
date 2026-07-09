@@ -572,6 +572,8 @@ Prompt 应要求 agent 先识别用户问题中的“回答义务”和“答案
 - 答案限定条件：会改变答案适用范围的角色、对象、场景、时间、阈值、金额、地点、系统状态或审批关系。
 - 交叉约束：需要跨文档或跨规则合并后才能回答的条件，应拆成独立 required slot。
 - 相邻主题：只是语义相关、但用户没有问且不会改变答案的内容，不得规划成 required slot。
+- 原子性规则：每个 fact slot 只能询问一个事实义务，不得把流程步骤、必填信息、审批关系、
+  AI 助手边界或例外条件合并到同一个 fact slot。
 - 统筹型规则：当用户问题同时涉及两个以上任务、流程边界、AI 助手能否直接执行、审批确认、安全复核、审计记录或多制度优先级时，prompt 必须要求 agent 创建一个 required coordination slot。
 
 每个 required slot 必须对应一个可独立验证的回答义务。slot question 必须是自然语言问题，
@@ -579,8 +581,8 @@ Prompt 应要求 agent 先识别用户问题中的“回答义务”和“答案
 使用用户原问题或忠实改写后的完整问题。
 
 Coordination slot 是 prompt-level 规则，不改 tool contract 或 slot data model。它通过
-`coordination_` 前缀的普通 required slot 表达，slot question 应询问整体处理原则、任务拆分
-规则、AI 助手边界、审批确认或审计记录要求。它不是原问题检索，不替代住宿标准、数据导出
+`coordination_` 前缀的普通 required slot 表达，slot question 只询问统筹规则，例如整体处理原则、
+任务拆分规则、AI 助手边界、审批确认或审计记录要求，不得承载具体制度事实。它不是原问题检索，不替代住宿标准、数据导出
 审批、权限申请、请假字段等具体事实 slot；简单单跳事实问题不得创建 coordination slot。
 
 #### 5.7.4 Search Rules
@@ -601,6 +603,10 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 写入要求：
 
 - `answered` 必须引用 marker。
+- 写入某个 slot 时，agent 必须先查看 chunk 的 `candidate_slots`；只有 `candidate_slots`
+  明确包含当前 `slot_id` 的 marker 才能引用。
+- 禁止引用只属于其他 slot 的 marker。若证据只支持相邻 slot，当前 slot 应继续检索或写
+  `unanswerable`。
 - `unanswerable` 必须说明证据不足或未命中原因。
 - 简单事实 slot 写 180-300 字。
 - 流程或例外 slot 写 180-450 字。
@@ -624,8 +630,12 @@ few-shot 示例必须覆盖：
 
 - 多约束制度问答：地点、职级、本人审批、金额或天数等约束同时出现。
 - 召回正确但容易扩展到邻近流程的问题：例如“连续 4 小时无法联系”只回答考勤异常相关槽位。
-- 多任务或流程边界问题：例如客户现场同时包含设备故障、客户数据访问、差旅费用申请时，
-  创建 coordination slot 捕获整体拆分、AI 助手边界和审计记录规则，再为具体事项创建事实 slot。
+- slot 原子性问题：例如“请假和生产系统写权限两份草稿”应拆成请假字段、权限字段、权限审批
+  和 coordination slot，不得把字段、审批和 AI 助手提交边界写进同一个 fact slot。
+- coordination slot 边界问题：示例应只演示多任务拆分、用户确认、AI 助手边界和高风险事项处理顺序，
+  不让 coordination slot 承载具体制度事实。
+- marker 隔离问题：示例应演示只能引用 `candidate_slots` 包含当前 `slot_id` 的 marker，
+  禁止用其他 slot 的 marker 支撑当前 slot 的 answer。
 - 工具调用顺序：`upsert_answer_slots` → `search_knowledge_base` → `write_slot_answers` → `read_slot_memory(status/final)` → final。
 - 禁止提前 final：required slot 未完成时继续检索或标注 unanswerable。
 - 禁止把相邻政策写入无对应 slot 的 final answer。
@@ -995,6 +1005,8 @@ role_self_approval_constraint
 20. Agentic system prompt 和 `write_slot_answers` docstring 明确 answer 标点限制，避免复杂转义字符导致 tool args JSON 解析失败。
 21. `guard_invalid_tool_calls` 对已注册 tool 的 `invalid_tool_calls` 返回短错误 ToolMessage 和 `jump_to="model"`，未知 tool 不触发循环。
 22. Agentic system prompt 明确多任务、流程边界、审批确认、安全复核或审计记录问题必须规划 required coordination slot，且该规则不改变 tool contract。
+23. Agentic system prompt 明确 fact slot 原子性、coordination slot 不承载具体制度事实，以及 marker 必须按 `candidate_slots` 隔离引用。
+24. `write_slot_answers` docstring 明确 marker 必须来自 `candidate_slots` 包含当前 `slot_id` 的 chunk，禁止引用只属于其他 slot 的 marker。
 
 集成测试：
 

@@ -66,6 +66,12 @@ class TestLoadStaticPrompt:
         assert "coordination slot 不是原问题检索" in prompt
         assert "简单单跳事实问题不要创建 coordination slot" in prompt
         assert "coordination slot 写 180-450 字" in prompt
+        assert "每个 fact slot 只能询问一个事实义务" in prompt
+        assert "不要把流程步骤、必填信息、审批关系、AI助手边界或例外条件合并到同一个 fact slot" in prompt
+        assert "coordination slot 只询问统筹规则" in prompt
+        assert "不得承载具体制度事实" in prompt
+        assert "写入某个 slot 时，必须先查看 chunk 的 `<candidate_slots>`" in prompt
+        assert "禁止引用只属于其他 slot 的 marker" in prompt
 
     def test_final_rules_require_synthesizing_original_question(self) -> None:
         prompt = load_static_prompt()
@@ -79,14 +85,21 @@ class TestLoadStaticPrompt:
         assert "coordination slot 不应作为单独小标题机械输出" in prompt
         assert "你去上海拜访客户时，住宿标准是 500 元/晚" in prompt
 
-    def test_few_shot_covers_coordination_slot_for_multitask_questions(self) -> None:
+    def test_few_shot_covers_focused_failure_modes(self) -> None:
         prompt = load_static_prompt()
 
-        assert "示例三：客户现场多任务请求" in prompt
-        assert "`coordination_multitask_customer_site`" in prompt
-        assert "整体拆分原则、边界和记录要求" in prompt
-        assert "设备、客户数据、费用申请分别写入各自 slot" in prompt
-        assert "不要把 coordination slot 当作最终答案结构" in prompt
+        assert "示例三：slot 原子性" in prompt
+        assert "`leave_draft_required_fields`" in prompt
+        assert "`production_write_permission_approval`" in prompt
+        assert "不要把请假字段、权限审批和 AI助手提交边界写进同一个 fact slot" in prompt
+
+        assert "示例四：coordination slot 边界" in prompt
+        assert "`coordination_draft_submission_boundary`" in prompt
+        assert "coordination slot 只写多任务拆分、用户确认、AI助手边界和高风险事项处理顺序" in prompt
+
+        assert "示例五：marker 隔离" in prompt
+        assert "只能引用 candidate_slots 包含当前 slot_id 的 marker" in prompt
+        assert "用 `c1` 回答 `leave_draft_required_fields` 是错误写入" in prompt
 
     def test_final_rules_require_evaluation_friendly_answer_style(self) -> None:
         prompt = load_static_prompt()
