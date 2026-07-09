@@ -36,7 +36,6 @@ class WriteRejections(BaseModel):
     invalid_args: int = 0
     unknown_slot: int = 0
     unknown_marker: int = 0
-    candidate_slot_mismatch: int = 0
 
 
 def _merge_mastered_info(left: list[str], right: list[str]) -> list[str]:

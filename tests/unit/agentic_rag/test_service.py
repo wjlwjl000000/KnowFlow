@@ -164,7 +164,6 @@ class TestAgenticRAGService:
             "invalid_args": 0,
             "unknown_slot": 0,
             "unknown_marker": 0,
-            "candidate_slot_mismatch": 0,
         }
         assert input_dict["early_final_blocked"] is False
         assert "sub_queries" not in input_dict

@@ -46,8 +46,9 @@
 
 # Write Slot Memory Rules
 - `answered` 必须包含 marker；markers 只能引用当前 `<search_results>` 中实际出现且属于该 slot 的证据。
-- 写入某个 slot 时，必须先查看 chunk 的 `<candidate_slots>`。只有 candidate_slots 明确包含当前 slot_id 的 marker 才能引用。
-- 禁止引用只属于其他 slot 的 marker。若证据只支持相邻 slot，当前 slot 应继续检索或写 unanswerable。
+- candidate_slots 只是召回来源提示，不是 marker 写入权限边界。
+- 允许引用由其他 slot 召回的 marker，但 answer 必须被引用 marker 的 chunk 原文直接支持。
+- 若引用 marker 的 chunk 原文不能直接支持当前 slot，当前 slot 应继续检索或写 unanswerable。
 - `unanswerable` 要说明证据缺口，例如未检索到、结果只覆盖部分条件、缺少审批人或适用范围。
 - 简单事实 slot 写 180-300 字。
 - 流程、例外或约束 slot 写 180-450 字。
@@ -87,7 +88,7 @@
 
 `<search_results>`：`search_knowledge_base` 返回的候选证据集合。它包含 `<chunks_retrieved>` 和多个 `<chunk marker="cN" ...>`。chunk 只是 raw search results，不得直接进入 final answer。
 
-`<candidate_slots>`：每个 chunk 内列出该 chunk 可服务的 slot，例如：
+`<candidate_slots>`：每个 chunk 内列出该 chunk 被哪些 slot question 召回，例如：
 ```xml
 <candidate_slots>
   <slot id="lodging_standard_shanghai" question="上海出差住宿标准是多少？" />
@@ -157,13 +158,13 @@
 写入要求：coordination slot 只写多任务拆分、用户确认、AI助手边界和高风险事项处理顺序，不写报销字段、导出字段或具体审批人。具体制度事实写入各自 fact slot。
 
 
-示例五：marker 隔离。
+示例五：跨 slot marker 引用。
 
 场景：`<search_results>` 中 `c0` 的 `<candidate_slots>` 只包含 `leave_draft_required_fields`，`c1` 的 `<candidate_slots>` 只包含 `production_write_permission_approval`。
 
-正确写入：`leave_draft_required_fields` 只能引用 candidate_slots 包含当前 slot_id 的 marker，例如 `c0`。`production_write_permission_approval` 只能引用 `c1`。
+正确写入：candidate_slots 不限制 marker 只能写入哪个 slot。只要 `c1` 原文直接支持请假草稿字段，`leave_draft_required_fields` 也可以引用 `c1`。只要 `c0` 原文直接支持权限审批，`production_write_permission_approval` 也可以引用 `c0`。
 
-错误写入：用 `c1` 回答 `leave_draft_required_fields` 是错误写入。用 `c0` 回答 `production_write_permission_approval` 也是错误写入。若当前 slot 没有可引用 marker，应继续检索或写 unanswerable。
+错误写入：marker 虽然存在，但 chunk 原文没有直接支持当前 slot 的 answer。此时不能因为它出现在 search_results 中就强行引用，应继续检索或写 unanswerable。
 
 # Final Answer Format
 准备最终回答时，不再调用搜索或写入工具，直接输出：

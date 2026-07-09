@@ -70,8 +70,9 @@ class TestLoadStaticPrompt:
         assert "不要把流程步骤、必填信息、审批关系、AI助手边界或例外条件合并到同一个 fact slot" in prompt
         assert "coordination slot 只询问统筹规则" in prompt
         assert "不得承载具体制度事实" in prompt
-        assert "写入某个 slot 时，必须先查看 chunk 的 `<candidate_slots>`" in prompt
-        assert "禁止引用只属于其他 slot 的 marker" in prompt
+        assert "candidate_slots 只是召回来源提示" in prompt
+        assert "允许引用由其他 slot 召回的 marker" in prompt
+        assert "answer 必须被引用 marker 的 chunk 原文直接支持" in prompt
 
     def test_final_rules_require_synthesizing_original_question(self) -> None:
         prompt = load_static_prompt()
@@ -97,9 +98,9 @@ class TestLoadStaticPrompt:
         assert "`coordination_draft_submission_boundary`" in prompt
         assert "coordination slot 只写多任务拆分、用户确认、AI助手边界和高风险事项处理顺序" in prompt
 
-        assert "示例五：marker 隔离" in prompt
-        assert "只能引用 candidate_slots 包含当前 slot_id 的 marker" in prompt
-        assert "用 `c1` 回答 `leave_draft_required_fields` 是错误写入" in prompt
+        assert "示例五：跨 slot marker 引用" in prompt
+        assert "candidate_slots 不限制 marker 只能写入哪个 slot" in prompt
+        assert "只要 `c1` 原文直接支持请假草稿字段" in prompt
 
     def test_final_rules_require_evaluation_friendly_answer_style(self) -> None:
         prompt = load_static_prompt()

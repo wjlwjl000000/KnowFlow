@@ -83,12 +83,12 @@ class TestToolSchemas:
             assert "runtime" not in schema.get("properties", {})
             assert "runtime" not in schema.get("required", [])
 
-    def test_write_slot_answers_docstring_describes_marker_isolation(self) -> None:
+    def test_write_slot_answers_docstring_describes_cross_slot_markers(self) -> None:
         docstring = make_write_slot_answers().__doc__ or ""
 
         assert "candidate_slots" in docstring
-        assert "current slot_id" in docstring
-        assert "Do not cite markers that belong only to other slots" in docstring
+        assert "retrieval hints" in docstring
+        assert "may cite a marker returned for another slot" in docstring
 
 
 class TestBuildSearchResultsXML:
@@ -571,7 +571,7 @@ class TestWriteSlotAnswers:
         assert "marker_to_chunk_id" not in result.update
         assert result.update["write_rejections"] == {"unknown_marker": 1}
 
-    def test_rejects_candidate_slot_mismatch_atomically(self) -> None:
+    def test_accepts_cross_slot_marker_when_marker_exists(self) -> None:
         state: dict = {
             "answer_slots": {"slot_one": _slot("slot_one")},
             "source_pool": [],
@@ -596,10 +596,18 @@ class TestWriteSlotAnswers:
             runtime=runtime,
         )
 
-        assert "answer_slots" not in result.update
-        assert "source_pool" not in result.update
-        assert "marker_to_chunk_id" not in result.update
-        assert result.update["write_rejections"] == {"candidate_slot_mismatch": 1}
+        slot = result.update["answer_slots"]["slot_one"]
+        assert slot["status"] == "answered"
+        assert slot["markers"] == ["c0"]
+        assert slot["sources"] == [
+            {
+                "chunk_id": "doc_1",
+                "content": "Answer text",
+                "title": "Doc",
+                "source_path": "/docs/doc.md",
+            }
+        ]
+        assert result.update["marker_to_chunk_id"] == {}
 
     @pytest.mark.parametrize(
         ("slot_ids", "statuses", "answers", "markers"),

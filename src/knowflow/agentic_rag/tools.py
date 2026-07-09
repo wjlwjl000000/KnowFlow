@@ -140,9 +140,9 @@ def make_write_slot_answers():
                 conclusion, cite all supporting markers and merge the answer
                 into one or two factual sentences instead of listing chunks.
             markers: Per-slot evidence markers from the latest search results.
-                Each marker must come from a chunk whose candidate_slots include
-                the current slot_id. Do not cite markers that belong only to other slots.
-                Cross-slot marker citations are rejected.
+                candidate_slots are retrieval hints, not write-permission
+                boundaries. You may cite a marker returned for another slot
+                when the chunk text directly supports this slot's answer.
             runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
                 must not supply this argument.
         """
@@ -188,15 +188,6 @@ def make_write_slot_answers():
                     return Command(update={
                         "write_rejections": _rejection_delta("unknown_marker"),
                         "messages": _tool_message(f"Error: unknown marker: {marker}", runtime),
-                    })
-                candidate_slots = list(marker_map[marker].get("candidate_slots", []) or [])
-                if slot_id not in candidate_slots:
-                    return Command(update={
-                        "write_rejections": _rejection_delta("candidate_slot_mismatch"),
-                        "messages": _tool_message(
-                            f"Error: marker {marker} is not evidence for slot_id={slot_id}.",
-                            runtime,
-                        ),
                     })
             normalized_batches.append(normalized_markers)
 

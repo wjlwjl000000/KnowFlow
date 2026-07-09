@@ -156,7 +156,6 @@ class TestSlotStateFields:
         assert merged["unknown_marker"] == 5
         assert merged["invalid_args"] == 1
         assert merged["unknown_slot"] == 1
-        assert merged["candidate_slot_mismatch"] == 0
 
 
 class TestFinalAnswer:

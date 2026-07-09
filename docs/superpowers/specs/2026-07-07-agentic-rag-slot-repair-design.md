@@ -322,7 +322,8 @@ def search_knowledge_base(
 - 表示“该 chunk 被哪些 slot question 召回”。
 - 不表示 chunk 内容已经被确认能支撑该 slot。
 - write 时仍由模型判断证据是否真实支撑答案。
-- 工具层可用它拒绝明显错配，例如 marker 完全不在当前 slot 的候选列表中。
+- 工具层不把它作为写入权限边界；只要 marker 存在于当前 `<search_results>`，即可被引用。
+- prompt 要求 agent 只有在 chunk 原文直接支持当前 slot 的 answer 时才引用该 marker。
 
 检索只针对已规划的 slots，系统不提供第二种检索入口。
 
@@ -330,9 +331,10 @@ def search_knowledge_base(
 等于用户原问题或忠实改写后的完整问题。它仍然通过 `search_knowledge_base(slot_ids)`
 检索，不是额外通道。
 
-严格 marker 校验只允许 marker 的 `candidate_slots` 包含目标 `slot_id` 的证据写入该 slot：
+marker 校验只保证引用的 marker 来自当前检索结果，不再按 `candidate_slots` 限制目标 `slot_id`：
 
-- marker 的 `candidate_slots` 包含目标 `slot_id`。
+- marker 存在于当前 `marker_to_chunk_id`。
+- marker 的 chunk 原文必须直接支持当前 slot 的 answer，该语义约束由 prompt 和模型判断承担。
 
 内部 marker map 扩展为：
 
@@ -383,7 +385,7 @@ def write_slot_answers(
 - `unanswerable` 可以没有 marker，但 `answer` 必须说明具体原因。
 - 每个 `slot_id` 必须存在。
 - 每个 marker 必须来自当前 active evidence map。
-- 如果启用严格校验，marker 的 `candidate_slots` 必须包含对应 `slot_id`。
+- `candidate_slots` 不是写入权限边界，工具不因跨 slot marker 引用而拒绝。
 - 工具原子化：任一数组长度不一致、slot 不存在、marker 不存在或状态非法，则整批拒绝写入。
 - `write_slot_answers` 不因为已解析成功的 `answer` 含引号、反斜杠、斜杠或其他标点而拒绝写入；这些字符的限制属于 prompt/docstring 的 JSON 生成预防，不属于工具函数体内的业务校验。
 
@@ -603,10 +605,9 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 写入要求：
 
 - `answered` 必须引用 marker。
-- 写入某个 slot 时，agent 必须先查看 chunk 的 `candidate_slots`；只有 `candidate_slots`
-  明确包含当前 `slot_id` 的 marker 才能引用。
-- 禁止引用只属于其他 slot 的 marker。若证据只支持相邻 slot，当前 slot 应继续检索或写
-  `unanswerable`。
+- `candidate_slots` 只是召回来源提示，不是 marker 写入权限边界。
+- 允许引用由其他 slot 召回的 marker，但 `answer` 必须被引用 marker 的 chunk 原文直接支持。
+- 若引用 marker 的 chunk 原文不能直接支持当前 slot，当前 slot 应继续检索或写 `unanswerable`。
 - `unanswerable` 必须说明证据不足或未命中原因。
 - 简单事实 slot 写 180-300 字。
 - 流程或例外 slot 写 180-450 字。
@@ -634,8 +635,8 @@ few-shot 示例必须覆盖：
   和 coordination slot，不得把字段、审批和 AI 助手提交边界写进同一个 fact slot。
 - coordination slot 边界问题：示例应只演示多任务拆分、用户确认、AI 助手边界和高风险事项处理顺序，
   不让 coordination slot 承载具体制度事实。
-- marker 隔离问题：示例应演示只能引用 `candidate_slots` 包含当前 `slot_id` 的 marker，
-  禁止用其他 slot 的 marker 支撑当前 slot 的 answer。
+- 跨 slot marker 引用问题：示例应演示 `candidate_slots` 不限制 marker 只能写入哪个 slot，
+  但引用 marker 的 chunk 原文必须直接支持当前 slot 的 answer。
 - 工具调用顺序：`upsert_answer_slots` → `search_knowledge_base` → `write_slot_answers` → `read_slot_memory(status/final)` → final。
 - 禁止提前 final：required slot 未完成时继续检索或标注 unanswerable。
 - 禁止把相邻政策写入无对应 slot 的 final answer。
@@ -867,8 +868,7 @@ final_memory_read
 write_rejections: {
   invalid_args,
   unknown_slot,
-  unknown_marker,
-  candidate_slot_mismatch
+  unknown_marker
 }
 early_final_blocked
 cache_hit_rate
@@ -878,7 +878,7 @@ cache_hit_rate
 
 - 判断 agent 是否拆出了正确 slot。
 - 判断 final 前是否读取过 final slot memory。
-- 判断 write 失败是参数错误、未知 slot、未知 marker，还是证据与 slot 不匹配。
+- 判断 write 失败是参数错误、未知 slot 还是未知 marker。
 - 判断服务层是否拦截了提前 final。
 - 判断缓存命中是否异常下降。
 
@@ -1005,8 +1005,8 @@ role_self_approval_constraint
 20. Agentic system prompt 和 `write_slot_answers` docstring 明确 answer 标点限制，避免复杂转义字符导致 tool args JSON 解析失败。
 21. `guard_invalid_tool_calls` 对已注册 tool 的 `invalid_tool_calls` 返回短错误 ToolMessage 和 `jump_to="model"`，未知 tool 不触发循环。
 22. Agentic system prompt 明确多任务、流程边界、审批确认、安全复核或审计记录问题必须规划 required coordination slot，且该规则不改变 tool contract。
-23. Agentic system prompt 明确 fact slot 原子性、coordination slot 不承载具体制度事实，以及 marker 必须按 `candidate_slots` 隔离引用。
-24. `write_slot_answers` docstring 明确 marker 必须来自 `candidate_slots` 包含当前 `slot_id` 的 chunk，禁止引用只属于其他 slot 的 marker。
+23. Agentic system prompt 明确 fact slot 原子性、coordination slot 不承载具体制度事实，以及 `candidate_slots` 只是召回来源提示。
+24. `write_slot_answers` docstring 明确允许跨 slot marker 引用，但 answer 必须由引用 marker 的 chunk 原文直接支持。
 
 集成测试：
 
