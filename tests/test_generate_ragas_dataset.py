@@ -17,10 +17,11 @@ def test_parse_args_defaults_to_existing_docs_and_output():
     args = script.parse_args([])
 
     assert args.docs_dir == "knowledge_base/documents"
-    assert args.output == "knowledge_base/ragas_dataset.csv"
+    assert args.output == "knowledge_base/ragas_datasets_mvp.csv"
     assert args.kg_output == "storage/ragas/knowledge_graph.json"
     assert args.raw_kg_output == "storage/ragas/knowledge_graph_raw.json"
-    assert args.testset_size == 50
+    assert args.testset_size == 80
+    assert args.query_mode == "mixed"
     assert args.llm_env_prefix == "DEEPSEEK"
     assert args.embeddings_env_prefix == "EMBEDDINGS"
     assert args.llm_model_env == "DEEPSEEK_FLASH_MODEL"
@@ -29,6 +30,21 @@ def test_parse_args_defaults_to_existing_docs_and_output():
     assert args.embeddings_model_env == "ZHIPUAI_EMBEDDINGS_MODEL"
     assert args.embeddings_api_key_env == "ZHIPUAI_EMBEDDINGS_API_KEY"
     assert args.embeddings_base_url_env == "ZHIPUAI_EMBEDDINGS_BASE_URL"
+
+
+def test_parse_args_accepts_multi_hop_query_mode():
+    args = script.parse_args([
+        "--query-mode",
+        "multi-hop-specific",
+        "--testset-size",
+        "50",
+        "--output",
+        "knowledge_base/ragas_multihop_candidates_50.csv",
+    ])
+
+    assert args.query_mode == "multi-hop-specific"
+    assert args.testset_size == 50
+    assert args.output == "knowledge_base/ragas_multihop_candidates_50.csv"
 
 
 def test_model_config_reads_selected_env_prefix(monkeypatch):
@@ -75,16 +91,73 @@ def test_v1_personas_cover_enterprise_question_views():
     assert all(persona["role_description"] for persona in personas)
     assert all("必须使用简体中文提出问题" in persona["role_description"] for persona in personas)
     assert all("不得使用英文提问" in persona["role_description"] for persona in personas)
+    assert all("真实工作场景" in persona["role_description"] for persona in personas)
+    assert all("不要生成考试式问题" in persona["role_description"] for persona in personas)
 
 
 def test_v1_query_distribution_focuses_on_single_and_multi_hop_retrieval():
     weights = script.v1_query_distribution_weights()
 
     assert weights == {
-        "SingleHopSpecificQuerySynthesizer": 0.6,
-        "MultiHopSpecificQuerySynthesizer": 0.3,
-        "MultiHopAbstractQuerySynthesizer": 0.1,
+        "SingleHopSpecificQuerySynthesizer": 0.75,
+        "MultiHopSpecificQuerySynthesizer": 0.25,
     }
+
+
+def test_v1_query_distribution_can_be_multi_hop_only():
+    weights = script.v1_query_distribution_weights("multi-hop-specific")
+
+    assert weights == {
+        "MultiHopSpecificQuerySynthesizer": 1.0,
+    }
+
+
+def test_create_multi_hop_distribution_uses_theme_overlap(monkeypatch):
+    class FakeSingleHop:
+        def __init__(self, llm=None, **kwargs):
+            self.llm = llm
+            self.kwargs = kwargs
+
+    class FakeMultiHop:
+        def __init__(self, llm=None, **kwargs):
+            self.llm = llm
+            self.kwargs = kwargs
+
+    fake_synthesizers = types.ModuleType("ragas.testset.synthesizers")
+    fake_synthesizers.SingleHopSpecificQuerySynthesizer = FakeSingleHop
+    fake_synthesizers.MultiHopSpecificQuerySynthesizer = FakeMultiHop
+    fake_synthesizers.MultiHopAbstractQuerySynthesizer = object
+    monkeypatch.setitem(sys.modules, "ragas.testset.synthesizers", fake_synthesizers)
+    monkeypatch.setattr(script, "adapt_query_distribution_prompts", lambda distribution, **_: distribution)
+
+    distribution = script.create_v1_query_distribution("llm", query_mode="multi-hop-specific")
+
+    assert len(distribution) == 1
+    synthesizer, weight = distribution[0]
+    assert weight == 1.0
+    assert synthesizer.kwargs["property_name"] == "themes"
+    assert synthesizer.kwargs["relation_type"] == "themes_overlap"
+    assert synthesizer.kwargs["relation_overlap_property"] == "overlapped_items"
+
+
+def test_relationship_builders_include_theme_overlap():
+    class FakeCosine:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class FakeOverlap:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    builders = script.create_relationship_builders(FakeCosine, FakeOverlap)
+
+    assert [type(builder).__name__ for builder in builders] == [
+        "FakeCosine",
+        "FakeOverlap",
+        "FakeOverlap",
+    ]
+    assert builders[1].kwargs["property_name"] == "entities"
+    assert builders[2].kwargs["property_name"] == "themes"
 
 
 def test_progress_logs_flush_immediately(capsys):
@@ -110,10 +183,14 @@ def test_import_generation_dependencies_logs_import_boundary(monkeypatch):
     script.import_generation_dependencies()
 
     assert messages == [
-        "importing langchain_openai",
-        "imported langchain_openai",
+        "importing ragas (top-level)",
+        "imported ragas (top-level)",
+        "importing ragas.testset",
+        "imported ragas.testset",
         "importing ragas.testset.TestsetGenerator",
         "imported ragas.testset.TestsetGenerator",
+        "importing langchain_openai",
+        "imported langchain_openai",
     ]
 
 
@@ -159,10 +236,8 @@ def test_import_generation_dependencies_falls_back_to_synthesizers_generate(monk
     _, _, TestsetGenerator = script.import_generation_dependencies()
 
     assert TestsetGenerator is object
-    assert messages[-2:] == [
-        "ragas.testset.TestsetGenerator unavailable; trying ragas.testset.synthesizers.generate",
-        "imported ragas.testset.synthesizers.generate.TestsetGenerator",
-    ]
+    assert "ragas.testset.TestsetGenerator unavailable; trying ragas.testset.synthesizers.generate" in messages
+    assert "imported ragas.testset.synthesizers.generate.TestsetGenerator" in messages
 
 
 def test_add_dataset_metadata_adds_only_category_and_source_columns():

@@ -65,6 +65,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Number of test samples to generate.",
     )
     parser.add_argument(
+        "--query-mode",
+        choices=("mixed", "multi-hop-specific"),
+        default="mixed",
+        help=(
+            "Query synthesis mode. 'mixed' keeps the existing single/multi-hop "
+            "distribution. 'multi-hop-specific' generates only multi-hop "
+            "specific samples using theme-overlap relationships."
+        ),
+    )
+    parser.add_argument(
         "--llm-env-prefix",
         default="DEEPSEEK",
         help="Environment prefix for the generator LLM: <PREFIX>_MODEL/API_KEY/BASE_URL.",
@@ -109,44 +119,56 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def v1_persona_specs() -> list[dict[str, str]]:
     language_rule = "必须使用简体中文提出问题，不得使用英文提问，不得中英混杂；API、RAG、IT、HR 等通用缩写可以保留。"
+    scenario_rule = (
+        "问题必须像真实工作场景中的员工请求，使用第一人称或明确业务角色，"
+        "包含具体任务、限制条件、突发情况或业务目的。不要生成考试式问题，"
+        "不要写成“根据某制度请问”这类为了提问而提问的表述，"
+        "也不要为了形成多跳而引入用户没有表达的审批、权限或风险诉求。"
+    )
     return [
         {
             "name": "Employee",
-            "role_description": f"从个人工作需要出发，询问员工手册、请假考勤、报销、差旅和常见内部服务问题。{language_rule}",
+            "role_description": f"从个人工作需要出发，询问员工手册、请假考勤、报销、差旅和常见内部服务问题。{language_rule}{scenario_rule}",
         },
         {
             "name": "Team Lead",
-            "role_description": f"从团队管理和流程协调视角提问，关注成员请假、差旅安排、工单协作和制度执行细节。{language_rule}",
+            "role_description": f"从团队管理和流程协调视角提问，关注成员请假、差旅安排、工单协作和制度执行细节。{language_rule}{scenario_rule}",
         },
         {
             "name": "HR Specialist",
-            "role_description": f"从人力资源支持视角提问，关注员工手册、考勤假期、入离职支持和员工服务 FAQ。{language_rule}",
+            "role_description": f"从人力资源支持视角提问，关注员工手册、考勤假期、入离职支持和员工服务 FAQ。{language_rule}{scenario_rule}",
         },
         {
             "name": "Finance Specialist",
-            "role_description": f"从费用审核和流程支持视角提问，关注报销材料、费用标准、审批节点和差旅报销说明。{language_rule}",
+            "role_description": f"从费用审核和流程支持视角提问，关注报销材料、费用标准、审批节点和差旅报销说明。{language_rule}{scenario_rule}",
         },
         {
             "name": "IT Support Engineer",
-            "role_description": f"从内部技术支持视角提问，关注 IT 工单、账号设备、内部工具使用和服务流程。{language_rule}",
+            "role_description": f"从内部技术支持视角提问，关注 IT 工单、账号设备、内部工具使用和服务流程。{language_rule}{scenario_rule}",
         },
         {
             "name": "Information Security Specialist",
-            "role_description": f"从安全合规支持视角提问，关注信息安全政策、账号使用、数据处理规范和安全操作要求。{language_rule}",
+            "role_description": f"从安全合规支持视角提问，关注信息安全政策、账号使用、数据处理规范和安全操作要求。{language_rule}{scenario_rule}",
         },
         {
             "name": "Internal Developer",
-            "role_description": f"从内部系统集成视角提问，关注内部 API、工具文档、调用流程和技术说明。{language_rule}",
+            "role_description": f"从内部系统集成视角提问，关注内部 API、工具文档、调用流程和技术说明。{language_rule}{scenario_rule}",
         },
     ]
 
 
-def v1_query_distribution_weights() -> dict[str, float]:
-    return {
-        "SingleHopSpecificQuerySynthesizer": 0.75,
-        "MultiHopSpecificQuerySynthesizer": 0.25,
-        # "MultiHopAbstractQuerySynthesizer": 0.00,  # 待文档丰富后调回 0.07
-    }
+def v1_query_distribution_weights(query_mode: str = "mixed") -> dict[str, float]:
+    if query_mode == "mixed":
+        return {
+            "SingleHopSpecificQuerySynthesizer": 0.75,
+            "MultiHopSpecificQuerySynthesizer": 0.25,
+            # "MultiHopAbstractQuerySynthesizer": 0.00,  # 待文档丰富后调回 0.07
+        }
+    if query_mode == "multi-hop-specific":
+        return {
+            "MultiHopSpecificQuerySynthesizer": 1.0,
+        }
+    raise ValueError(f"Unsupported query mode: {query_mode}")
 
 
 def model_config_from_env(prefix: str) -> ModelConfig:
@@ -454,7 +476,7 @@ def create_v1_personas():
     return [Persona(**spec) for spec in v1_persona_specs()]
 
 
-def create_v1_query_distribution(llm):
+def create_v1_query_distribution(llm, query_mode: str = "mixed"):
     try:
         from ragas.testset.synthesizers import (
             MultiHopAbstractQuerySynthesizer,
@@ -474,16 +496,52 @@ def create_v1_query_distribution(llm):
     class ThemesSingleHopSynthesizer(SingleHopSpecificQuerySynthesizer):
         property_name: str = "themes"
 
-    # MultiHopAbstractQuerySynthesizer 依赖知识图谱中存在足够的间接关系簇（indirect clusters）。
-    # 当 documents 数量少、文档间交叉引用不丰富时，ragas 会抛 ValueError:
-    #   "No relationships match the provided condition. Cannot form clusters."
-    # 可将其权重调为 0.0 以跳过该合成器，同时保留代码结构便于后续恢复。
-    query_distribution = [
-        (ThemesSingleHopSynthesizer(llm=llm), 0.75),
-        (MultiHopSpecificQuerySynthesizer(llm=llm), 0.25),
-        # (MultiHopAbstractQuerySynthesizer(llm=llm), 0.00),  # 待文档丰富后调回 0.07
-    ]
+    if query_mode == "mixed":
+        # MultiHopAbstractQuerySynthesizer 依赖知识图谱中存在足够的间接关系簇（indirect clusters）。
+        # 当 documents 数量少、文档间交叉引用不丰富时，ragas 会抛 ValueError:
+        #   "No relationships match the provided condition. Cannot form clusters."
+        # 可将其权重调为 0.0 以跳过该合成器，同时保留代码结构便于后续恢复。
+        query_distribution = [
+            (ThemesSingleHopSynthesizer(llm=llm), 0.75),
+            (MultiHopSpecificQuerySynthesizer(llm=llm), 0.25),
+            # (MultiHopAbstractQuerySynthesizer(llm=llm), 0.00),  # 待文档丰富后调回 0.07
+        ]
+    elif query_mode == "multi-hop-specific":
+        query_distribution = [
+            (
+                MultiHopSpecificQuerySynthesizer(
+                    llm=llm,
+                    property_name="themes",
+                    relation_type="themes_overlap",
+                    relation_overlap_property="overlapped_items",
+                ),
+                1.0,
+            )
+        ]
+    else:
+        raise ValueError(f"Unsupported query mode: {query_mode}")
     return adapt_query_distribution_prompts(query_distribution, llm=llm, language="simplified chinese")
+
+
+def create_relationship_builders(CosineSimilarityBuilder, OverlapScoreBuilder, filter_nodes=None) -> list:
+    return [
+        CosineSimilarityBuilder(
+            property_name="summary_embedding",
+            new_property_name="summary_similarity",
+            threshold=0.7,
+            filter_nodes=filter_nodes,
+        ),
+        OverlapScoreBuilder(
+            property_name="entities",
+            threshold=0.01,
+            filter_nodes=filter_nodes,
+        ),
+        OverlapScoreBuilder(
+            property_name="themes",
+            threshold=0.01,
+            filter_nodes=filter_nodes,
+        ),
+    ]
 
 
 def build_testset(
@@ -493,6 +551,7 @@ def build_testset(
     embeddings_config: ModelConfig,
     kg_output: str,
     raw_kg_output: str,
+    query_mode: str = "mixed",
 ):
     """
     Build a Ragas testset using the PRODUCTION chunking strategy.
@@ -677,15 +736,11 @@ def build_testset(
             ThemesExtractor(llm=llm, filter_nodes=_filter_chunks),
             NERExtractor(llm=llm, filter_nodes=_filter_chunks),
         ),
-        Parallel(
-            CosineSimilarityBuilder(
-                property_name="summary_embedding",
-                new_property_name="summary_similarity",
-                threshold=0.7,
-                filter_nodes=_filter_chunks,
-            ),
-            OverlapScoreBuilder(threshold=0.01, filter_nodes=_filter_chunks),
-        ),
+        Parallel(*create_relationship_builders(
+            CosineSimilarityBuilder,
+            OverlapScoreBuilder,
+            filter_nodes=_filter_chunks,
+        )),
     ]
     apply_transforms(knowledge_graph, transforms_phase2)
     log_progress("phase 2/2: finished remaining transforms")
@@ -701,7 +756,7 @@ def build_testset(
     generator.persona_list = create_v1_personas()
     log_progress(f"generating {testset_size} Ragas test samples with {len(generator.persona_list)} personas")
 
-    query_distribution = create_v1_query_distribution(generator.llm)
+    query_distribution = create_v1_query_distribution(generator.llm, query_mode=query_mode)
     # 过滤掉权重 ≤0 的合成器，避免 ragas 内部以 n=0 调用时报错
     # (e.g. MultiHopAbstractQuerySynthesizer → find_n_indirect_clusters(n=0) → ValueError)
     active_distribution = [(syn, w) for syn, w in query_distribution if w > 0]
@@ -740,6 +795,7 @@ def main() -> None:
         embeddings_config=embeddings_config,
         kg_output=args.kg_output,
         raw_kg_output=args.raw_kg_output,
+        query_mode=args.query_mode,
     )
 
     log_progress("converting generated testset to CSV")
@@ -749,6 +805,7 @@ def main() -> None:
     df.to_csv(output, index=False, encoding="utf-8-sig")
     log_progress(f"generated {len(df)} test samples and saved them to {output}")
     log_progress(f"saved Ragas knowledge graph to {args.kg_output}")
+    log_progress(f"query mode: {args.query_mode}")
     log_progress("rows by synthesizer:")
     print(df["synthesizer_name"].value_counts().to_string(), flush=True)
     log_progress("rows by test_category:")

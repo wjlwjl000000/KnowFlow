@@ -69,6 +69,37 @@ Agentic RAG improves strongly on the multi-hop subset but only slightly on all
 48 examples, the main cause is dataset dilution. If the multi-hop subset also
 shows weak improvement, continue the layered diagnosis below.
 
+## Multi-Hop Candidate Regeneration
+
+When existing multi-hop examples appear to over-extend user intent or bind
+irrelevant evidence into the reference answer, generate a fresh multi-hop
+candidate pool instead of tuning Agentic RAG toward questionable references.
+
+Use the Ragas dataset generator in multi-hop-specific mode:
+
+```powershell
+conda run --no-capture-output -n langchain python scripts/generate_ragas_dataset.py `
+  --query-mode multi-hop-specific `
+  --testset-size 50 `
+  --output knowledge_base/ragas_multihop_candidates_50.csv
+```
+
+`multi-hop-specific` mode uses `MultiHopSpecificQuerySynthesizer` only. It
+builds scenarios from `themes_overlap` relationships rather than default
+`entities_overlap`, because KnowFlow's documents are policy and workflow texts
+where business themes such as reimbursement, data export, approval, IT ticket,
+and AI tool boundaries are more reliable than named entities.
+
+Generated rows are candidates, not automatically accepted golden data. Review
+each row before adding it to an evaluation set:
+
+- The user question should sound like a real work scenario.
+- Each reference context must correspond to an explicit user need.
+- The reference answer must not introduce approval, permission, or risk topics
+  that the user did not ask about.
+- Equivalent evidence should be noted so future context recall analysis does
+  not mistake a valid alternative chunk for a retrieval failure.
+
 ## Layered Recall Attribution
 
 For every multi-hop example and every golden `reference_context`, assign one
