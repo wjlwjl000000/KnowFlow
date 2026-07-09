@@ -80,6 +80,8 @@ Use the Ragas dataset generator in multi-hop-specific mode:
 ```powershell
 conda run --no-capture-output -n langchain python scripts/generate_ragas_dataset.py `
   --query-mode multi-hop-specific `
+  --multi-hop-min-contexts 2 `
+  --multi-hop-max-contexts 5 `
   --testset-size 50 `
   --output knowledge_base/ragas_multihop_candidates_50.csv
 ```
@@ -97,6 +99,14 @@ single themes, which can make the scenario keep only one node and emit only a
 `直属主管` as a two-theme combination and drops scenarios that still have fewer
 than two nodes. For candidate generation, constrain query style to perfect
 grammar so typo/noisy-query styles do not pollute the manual review pool.
+
+The wrapper also supports variable-hop candidate generation through
+`--multi-hop-min-contexts` and `--multi-hop-max-contexts`. It cycles target
+context counts across the configured range, expands from a seed pair through
+local `themes_overlap` neighbors, and requires the final scenario to contain
+exactly the target number of production CHUNK contexts. If a seed cannot reach
+the target count, the generator tries another seed instead of silently
+downgrading the sample.
 
 The generator should pass the `TestsetGenerator.from_langchain` Ragas wrapper
 LLM into Ragas transforms, rather than the raw LangChain chat model. The wrapper

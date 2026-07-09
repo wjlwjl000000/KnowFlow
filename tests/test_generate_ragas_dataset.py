@@ -22,6 +22,8 @@ def test_parse_args_defaults_to_existing_docs_and_output():
     assert args.raw_kg_output == "storage/ragas/knowledge_graph_raw.json"
     assert args.testset_size == 80
     assert args.query_mode == "mixed"
+    assert args.multi_hop_min_contexts == 2
+    assert args.multi_hop_max_contexts == 5
     assert args.llm_env_prefix == "DEEPSEEK"
     assert args.embeddings_env_prefix == "EMBEDDINGS"
     assert args.llm_model_env == "DEEPSEEK_FLASH_MODEL"
@@ -36,6 +38,10 @@ def test_parse_args_accepts_multi_hop_query_mode():
     args = script.parse_args([
         "--query-mode",
         "multi-hop-specific",
+        "--multi-hop-min-contexts",
+        "3",
+        "--multi-hop-max-contexts",
+        "5",
         "--testset-size",
         "50",
         "--output",
@@ -43,6 +49,8 @@ def test_parse_args_accepts_multi_hop_query_mode():
     ])
 
     assert args.query_mode == "multi-hop-specific"
+    assert args.multi_hop_min_contexts == 3
+    assert args.multi_hop_max_contexts == 5
     assert args.testset_size == 50
     assert args.output == "knowledge_base/ragas_multihop_candidates_50.csv"
 
@@ -136,7 +144,12 @@ def test_create_multi_hop_distribution_uses_theme_overlap(monkeypatch):
     monkeypatch.setitem(sys.modules, "ragas.testset.synthesizers.prompts", fake_prompts)
     monkeypatch.setattr(script, "adapt_query_distribution_prompts", lambda distribution, **_: distribution)
 
-    distribution = script.create_v1_query_distribution("llm", query_mode="multi-hop-specific")
+    distribution = script.create_v1_query_distribution(
+        "llm",
+        query_mode="multi-hop-specific",
+        multi_hop_min_contexts=2,
+        multi_hop_max_contexts=5,
+    )
 
     assert len(distribution) == 1
     synthesizer, weight = distribution[0]
@@ -145,6 +158,9 @@ def test_create_multi_hop_distribution_uses_theme_overlap(monkeypatch):
     assert synthesizer.kwargs["property_name"] == "themes"
     assert synthesizer.kwargs["relation_type"] == "themes_overlap"
     assert synthesizer.kwargs["relation_overlap_property"] == "overlapped_items"
+    assert synthesizer.kwargs["min_contexts"] == 2
+    assert synthesizer.kwargs["max_contexts"] == 5
+    assert "every provided" in synthesizer.llm_context
 
 
 def test_theme_overlap_items_to_combinations_preserves_fuzzy_pairs():
@@ -159,6 +175,38 @@ def test_theme_overlap_items_to_combinations_preserves_fuzzy_pairs():
         ["知识库", "知识库管理"],
         ["Risk level"],
     ]
+
+
+def test_variable_hop_target_count_cycles_through_range():
+    counts = [
+        script.variable_hop_target_count(index, min_contexts=2, max_contexts=5)
+        for index in range(10)
+    ]
+
+    assert counts == [2, 3, 4, 5, 2, 3, 4, 5, 2, 3]
+
+
+def test_expand_theme_overlap_nodes_uses_connected_neighbors():
+    adjacency = {
+        "A": [("B", ("A-B",)), ("C", ("A-C",))],
+        "B": [("A", ("A-B",)), ("D", ("B-D",))],
+        "C": [("A", ("A-C",)), ("E", ("C-E",))],
+        "D": [("B", ("B-D",))],
+        "E": [("C", ("C-E",))],
+    }
+
+    nodes, themes = script.expand_theme_overlap_nodes(
+        seed_nodes=("A", "B"),
+        seed_themes=("A-B",),
+        adjacency=adjacency,
+        target_contexts=4,
+    )
+
+    assert len(nodes) == 4
+    assert nodes[:2] == ["A", "B"]
+    assert set(nodes).issubset({"A", "B", "C", "D", "E"})
+    assert "A-B" in themes
+    assert len(themes) >= 3
 
 
 def test_relationship_builders_include_theme_overlap():

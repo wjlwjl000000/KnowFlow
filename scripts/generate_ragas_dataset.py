@@ -75,6 +75,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--multi-hop-min-contexts",
+        type=int,
+        default=2,
+        help="Minimum number of reference contexts for multi-hop-specific generation.",
+    )
+    parser.add_argument(
+        "--multi-hop-max-contexts",
+        type=int,
+        default=5,
+        help="Maximum number of reference contexts for multi-hop-specific generation.",
+    )
+    parser.add_argument(
         "--llm-env-prefix",
         default="DEEPSEEK",
         help="Environment prefix for the generator LLM: <PREFIX>_MODEL/API_KEY/BASE_URL.",
@@ -422,6 +434,84 @@ def theme_overlap_items_to_combinations(overlapped_items) -> list[list[str]]:
     return combinations
 
 
+def validate_multi_hop_context_range(min_contexts: int, max_contexts: int) -> None:
+    if min_contexts < 2:
+        raise ValueError("--multi-hop-min-contexts must be at least 2")
+    if max_contexts < min_contexts:
+        raise ValueError("--multi-hop-max-contexts must be greater than or equal to --multi-hop-min-contexts")
+
+
+def variable_hop_target_count(index: int, *, min_contexts: int, max_contexts: int) -> int:
+    validate_multi_hop_context_range(min_contexts, max_contexts)
+    span = max_contexts - min_contexts + 1
+    return min_contexts + (index % span)
+
+
+def _node_sort_key(node) -> str:
+    return str(getattr(node, "id", node))
+
+
+def _extend_unique(values: list[str], additions) -> None:
+    for value in additions:
+        if value and value not in values:
+            values.append(value)
+
+
+def build_theme_overlap_adjacency(relationships, *, relation_type: str, relation_overlap_property: str) -> dict:
+    adjacency: dict = {}
+    for relationship in relationships:
+        if relationship.type != relation_type:
+            continue
+
+        combinations = theme_overlap_items_to_combinations(
+            relationship.properties.get(relation_overlap_property, [])
+        )
+        themes = tuple(dict.fromkeys(theme for combo in combinations for theme in combo))
+        if not themes:
+            continue
+
+        adjacency.setdefault(relationship.source, []).append((relationship.target, themes))
+        adjacency.setdefault(relationship.target, []).append((relationship.source, themes))
+
+    for edges in adjacency.values():
+        edges.sort(key=lambda edge: _node_sort_key(edge[0]))
+    return adjacency
+
+
+def expand_theme_overlap_nodes(
+    *,
+    seed_nodes,
+    seed_themes,
+    adjacency: dict,
+    target_contexts: int,
+):
+    selected = list(seed_nodes)
+    selected_set = set(selected)
+    themes = list(dict.fromkeys(seed_themes))
+
+    while len(selected) < target_contexts:
+        candidates: dict = {}
+        for node in selected:
+            for neighbor, edge_themes in adjacency.get(node, []):
+                if neighbor in selected_set:
+                    continue
+                candidate = candidates.setdefault(neighbor, [])
+                _extend_unique(candidate, edge_themes)
+
+        if not candidates:
+            break
+
+        best_neighbor, best_themes = max(
+            candidates.items(),
+            key=lambda item: (len(item[1]), -len(_node_sort_key(item[0])), _node_sort_key(item[0])),
+        )
+        selected.append(best_neighbor)
+        selected_set.add(best_neighbor)
+        _extend_unique(themes, best_themes)
+
+    return selected, themes
+
+
 def prepare_v1_dataset(df):
     prepared = df.copy()
     for column in ("persona_name", "query_style", "query_length"):
@@ -516,7 +606,13 @@ def create_v1_personas():
     return [Persona(**spec) for spec in v1_persona_specs()]
 
 
-def create_v1_query_distribution(llm, query_mode: str = "mixed"):
+def create_v1_query_distribution(
+    llm,
+    query_mode: str = "mixed",
+    *,
+    multi_hop_min_contexts: int = 2,
+    multi_hop_max_contexts: int = 5,
+):
     try:
         from ragas.testset.synthesizers import (
             MultiHopAbstractQuerySynthesizer,
@@ -539,6 +635,22 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
         property_name: str = "themes"
 
     class ThemePairMultiHopSpecificSynthesizer(MultiHopSpecificQuerySynthesizer):
+        def __init__(self, *args, min_contexts: int = 2, max_contexts: int = 5, **kwargs):
+            super().__init__(*args, **kwargs)
+            validate_multi_hop_context_range(min_contexts, max_contexts)
+            self.min_contexts = min_contexts
+            self.max_contexts = max_contexts
+            if not getattr(self, "llm_context", None):
+                self.llm_context = (
+                    "Generate the query and reference answer so every provided "
+                    "`<n-hop>` context contributes at least one explicit fact. "
+                    "Do not introduce approval, permission, or risk requirements "
+                    "unless they are directly supported by the provided contexts."
+                )
+            if hasattr(self, "kwargs"):
+                self.kwargs["min_contexts"] = min_contexts
+                self.kwargs["max_contexts"] = max_contexts
+
         async def _generate_scenarios(
             self,
             n: int,
@@ -546,27 +658,46 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
             persona_list,
             callbacks,
         ):
-            import numpy as np
-
             triplets = self.get_node_clusters(knowledge_graph)
             if len(triplets) == 0:
                 raise ValueError(
                     "No clusters found in the knowledge graph. Try changing the relationship condition."
                 )
 
-            num_sample_per_cluster = int(np.ceil(n / len(triplets)))
+            adjacency = build_theme_overlap_adjacency(
+                knowledge_graph.relationships,
+                relation_type=self.relation_type,
+                relation_overlap_property=self.relation_overlap_property,
+            )
+
             scenarios = []
-            for triplet in triplets:
+            max_attempts = max(len(triplets), n * len(triplets))
+            for attempt in range(max_attempts):
                 if len(scenarios) >= n:
                     break
 
+                triplet = triplets[attempt % len(triplets)]
                 node_a, node_b = triplet[0], triplet[-1]
                 overlapped_items = triplet[1].properties[self.relation_overlap_property]
                 combinations = theme_overlap_items_to_combinations(overlapped_items)
                 if not combinations:
                     continue
 
-                themes = list(dict.fromkeys(theme for combo in combinations for theme in combo))
+                seed_themes = tuple(dict.fromkeys(theme for combo in combinations for theme in combo))
+                target_contexts = variable_hop_target_count(
+                    len(scenarios),
+                    min_contexts=self.min_contexts,
+                    max_contexts=self.max_contexts,
+                )
+                nodes, themes = expand_theme_overlap_nodes(
+                    seed_nodes=(node_a, node_b),
+                    seed_themes=seed_themes,
+                    adjacency=adjacency,
+                    target_contexts=target_contexts,
+                )
+                if len(nodes) != target_contexts:
+                    continue
+
                 prompt_input = ThemesPersonasInput(themes=themes, personas=persona_list)
                 persona_concepts = await self.theme_persona_matching_prompt.generate(
                     data=prompt_input,
@@ -575,8 +706,8 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
                 )
 
                 base_scenarios = self.prepare_combinations(
-                    [node_a, node_b],
-                    combinations,
+                    nodes,
+                    [themes],
                     personas=persona_list,
                     persona_item_mapping=persona_concepts.mapping,
                     property_name=self.property_name,
@@ -586,9 +717,15 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
 
                 base_scenarios = self.sample_diverse_combinations(
                     base_scenarios,
-                    num_sample_per_cluster,
+                    1,
                 )
                 scenarios.extend(base_scenarios)
+
+            if len(scenarios) < n:
+                raise ValueError(
+                    f"Only generated {len(scenarios)} variable-hop scenarios out of {n}. "
+                    "Try lowering --multi-hop-max-contexts or improving theme overlap density."
+                )
 
             return scenarios
 
@@ -620,6 +757,8 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
                     property_name="themes",
                     relation_type="themes_overlap",
                     relation_overlap_property="overlapped_items",
+                    min_contexts=multi_hop_min_contexts,
+                    max_contexts=multi_hop_max_contexts,
                 ),
                 1.0,
             )
@@ -658,6 +797,8 @@ def build_testset(
     kg_output: str,
     raw_kg_output: str,
     query_mode: str = "mixed",
+    multi_hop_min_contexts: int = 2,
+    multi_hop_max_contexts: int = 5,
 ):
     """
     Build a Ragas testset using the PRODUCTION chunking strategy.
@@ -863,7 +1004,12 @@ def build_testset(
     generator.persona_list = create_v1_personas()
     log_progress(f"generating {testset_size} Ragas test samples with {len(generator.persona_list)} personas")
 
-    query_distribution = create_v1_query_distribution(generator.llm, query_mode=query_mode)
+    query_distribution = create_v1_query_distribution(
+        generator.llm,
+        query_mode=query_mode,
+        multi_hop_min_contexts=multi_hop_min_contexts,
+        multi_hop_max_contexts=multi_hop_max_contexts,
+    )
     # 过滤掉权重 ≤0 的合成器，避免 ragas 内部以 n=0 调用时报错
     # (e.g. MultiHopAbstractQuerySynthesizer → find_n_indirect_clusters(n=0) → ValueError)
     active_distribution = [(syn, w) for syn, w in query_distribution if w > 0]
@@ -903,6 +1049,8 @@ def main() -> None:
         kg_output=args.kg_output,
         raw_kg_output=args.raw_kg_output,
         query_mode=args.query_mode,
+        multi_hop_min_contexts=args.multi_hop_min_contexts,
+        multi_hop_max_contexts=args.multi_hop_max_contexts,
     )
 
     log_progress("converting generated testset to CSV")
@@ -913,6 +1061,10 @@ def main() -> None:
     log_progress(f"generated {len(df)} test samples and saved them to {output}")
     log_progress(f"saved Ragas knowledge graph to {args.kg_output}")
     log_progress(f"query mode: {args.query_mode}")
+    if args.query_mode == "multi-hop-specific":
+        log_progress(
+            f"multi-hop contexts: {args.multi_hop_min_contexts}-{args.multi_hop_max_contexts}"
+        )
     log_progress("rows by synthesizer:")
     print(df["synthesizer_name"].value_counts().to_string(), flush=True)
     log_progress("rows by test_category:")
