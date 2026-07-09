@@ -160,6 +160,12 @@ def test_relationship_builders_include_theme_overlap():
     assert builders[2].kwargs["property_name"] == "themes"
 
 
+def test_resolve_ragas_llm_prefers_generator_wrapper():
+    generator = types.SimpleNamespace(llm="ragas-wrapper-llm")
+
+    assert script.resolve_ragas_llm(generator, "raw-langchain-llm") == "ragas-wrapper-llm"
+
+
 def test_progress_logs_flush_immediately(capsys):
     script.log_progress("building knowledge graph")
 

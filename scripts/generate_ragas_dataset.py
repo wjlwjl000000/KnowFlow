@@ -206,6 +206,10 @@ def resolve_model_config(prefix: str, model_env: str | None, api_key_env: str | 
     )
 
 
+def resolve_ragas_llm(generator, fallback_llm):
+    return getattr(generator, "llm", None) or fallback_llm
+
+
 def load_markdown_documents(docs_dir: str):
     """Load raw Markdown documents as langchain_core Documents."""
     try:
@@ -596,6 +600,7 @@ def build_testset(
     )
 
     generator = TestsetGenerator.from_langchain(llm=llm, embedding_model=embeddings)
+    ragas_llm = resolve_ragas_llm(generator, llm)
 
     # ---- Step 3: Build KnowledgeGraph matching Ragas internal structure ----
     # Ragas default_transforms creates: DOCUMENT nodes → (HeadlineSplitter) → CHUNK nodes.
@@ -705,7 +710,7 @@ def build_testset(
     # Phase 1: Generate document-level summaries
     apply_transforms(
         knowledge_graph,
-        [SummaryExtractor(llm=llm, filter_nodes=_filter_docs)],
+        [SummaryExtractor(llm=ragas_llm, filter_nodes=_filter_docs)],
     )
     log_progress("phase 1/2: generated document summaries")
 
@@ -725,7 +730,7 @@ def build_testset(
 
     # Phase 2: Filter, embed, extract themes/entities, build relationships
     transforms_phase2 = [
-        CustomNodeFilter(llm=llm, filter_nodes=_filter_chunks),
+        CustomNodeFilter(llm=ragas_llm, filter_nodes=_filter_chunks),
         Parallel(
             EmbeddingExtractor(
                 embedding_model=generator.embedding_model,
@@ -733,8 +738,8 @@ def build_testset(
                 embed_property_name="summary",
                 filter_nodes=_filter_chunks,
             ),
-            ThemesExtractor(llm=llm, filter_nodes=_filter_chunks),
-            NERExtractor(llm=llm, filter_nodes=_filter_chunks),
+            ThemesExtractor(llm=ragas_llm, filter_nodes=_filter_chunks),
+            NERExtractor(llm=ragas_llm, filter_nodes=_filter_chunks),
         ),
         Parallel(*create_relationship_builders(
             CosineSimilarityBuilder,

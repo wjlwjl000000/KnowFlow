@@ -90,6 +90,11 @@ builds scenarios from `themes_overlap` relationships rather than default
 where business themes such as reimbursement, data export, approval, IT ticket,
 and AI tool boundaries are more reliable than named entities.
 
+The generator should pass the `TestsetGenerator.from_langchain` Ragas wrapper
+LLM into Ragas transforms, rather than the raw LangChain chat model. The wrapper
+uses Ragas' output parser, which can extract JSON from markdown fenced model
+responses during transform steps such as `CustomNodeFilter`.
+
 Generated rows are candidates, not automatically accepted golden data. Review
 each row before adding it to an evaluation set:
 
