@@ -572,10 +572,16 @@ Prompt 应要求 agent 先识别用户问题中的“回答义务”和“答案
 - 答案限定条件：会改变答案适用范围的角色、对象、场景、时间、阈值、金额、地点、系统状态或审批关系。
 - 交叉约束：需要跨文档或跨规则合并后才能回答的条件，应拆成独立 required slot。
 - 相邻主题：只是语义相关、但用户没有问且不会改变答案的内容，不得规划成 required slot。
+- 统筹型规则：当用户问题同时涉及两个以上任务、流程边界、AI 助手能否直接执行、审批确认、安全复核、审计记录或多制度优先级时，prompt 必须要求 agent 创建一个 required coordination slot。
 
 每个 required slot 必须对应一个可独立验证的回答义务。slot question 必须是自然语言问题，
 不是关键词、标签或手工分词结果。无法可靠拆解时，创建一个 required slot，slot question
 使用用户原问题或忠实改写后的完整问题。
+
+Coordination slot 是 prompt-level 规则，不改 tool contract 或 slot data model。它通过
+`coordination_` 前缀的普通 required slot 表达，slot question 应询问整体处理原则、任务拆分
+规则、AI 助手边界、审批确认或审计记录要求。它不是原问题检索，不替代住宿标准、数据导出
+审批、权限申请、请假字段等具体事实 slot；简单单跳事实问题不得创建 coordination slot。
 
 #### 5.7.4 Search Rules
 
@@ -598,6 +604,8 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 - `unanswerable` 必须说明证据不足或未命中原因。
 - 简单事实 slot 写 180-300 字。
 - 流程或例外 slot 写 180-450 字。
+- coordination slot 写 180-450 字，只保留任务拆分、优先级、AI 助手边界、审批确认、
+  安全复核和审计记录等统筹规则。
 - 硬上限 600 字。
 - 为降低小模型 tool args JSON 解析失败率，`answers` 只能使用中文逗号 `，` 和中文句号 `。` 作为标点。
 - `answers` 禁止引号、反斜杠、冒号、分号、括号、方括号、尖括号、项目符号、Markdown、XML 和 JSON 片段。
@@ -616,6 +624,8 @@ few-shot 示例必须覆盖：
 
 - 多约束制度问答：地点、职级、本人审批、金额或天数等约束同时出现。
 - 召回正确但容易扩展到邻近流程的问题：例如“连续 4 小时无法联系”只回答考勤异常相关槽位。
+- 多任务或流程边界问题：例如客户现场同时包含设备故障、客户数据访问、差旅费用申请时，
+  创建 coordination slot 捕获整体拆分、AI 助手边界和审计记录规则，再为具体事项创建事实 slot。
 - 工具调用顺序：`upsert_answer_slots` → `search_knowledge_base` → `write_slot_answers` → `read_slot_memory(status/final)` → final。
 - 禁止提前 final：required slot 未完成时继续检索或标注 unanswerable。
 - 禁止把相邻政策写入无对应 slot 的 final answer。
@@ -777,6 +787,8 @@ ToolMessage，并跳回 model 要求重新生成合法 tool arguments。
 - 如果检索轮数耗尽，所有 pending required slots 自动转为 unanswerable，并说明证据不足。
 - final answer 必须直接回应用户原始问题，不能把 optional 或相邻证据扩展成用户未问的流程。
 - final answer 不得按 slot 清单机械分段；多个 required slot 共同回答同一用户问题时应合并表达。
+- 如果 final slot memory 中存在 coordination slot，先用它决定最终回答组织方式，再合并具体事实 slot；
+  coordination slot 不应作为单独小标题机械输出，除非用户明确询问整体原则。
 - final answer 只允许必要的一步确定性推理，不主动推导合计金额、材料清单、风险提醒或相邻流程。
 
 ## 7. 上下文预算
@@ -982,6 +994,7 @@ role_self_approval_constraint
 19. Agentic system prompt 明确 final answer 采用短、准、少发挥风格，不主动计算或补充证据外建议。
 20. Agentic system prompt 和 `write_slot_answers` docstring 明确 answer 标点限制，避免复杂转义字符导致 tool args JSON 解析失败。
 21. `guard_invalid_tool_calls` 对已注册 tool 的 `invalid_tool_calls` 返回短错误 ToolMessage 和 `jump_to="model"`，未知 tool 不触发循环。
+22. Agentic system prompt 明确多任务、流程边界、审批确认、安全复核或审计记录问题必须规划 required coordination slot，且该规则不改变 tool contract。
 
 集成测试：
 

@@ -61,6 +61,11 @@ class TestLoadStaticPrompt:
         assert "数字和英文字母可以保留，但符号用中文表达" in prompt
         assert "多个 chunk 支持同一结论时，markers 引用所有支持 marker" in prompt
         assert "answer 合并成一句或两句事实，不逐 chunk 罗列" in prompt
+        assert "必须创建一个 required coordination slot" in prompt
+        assert "coordination_` 前缀" in prompt
+        assert "coordination slot 不是原问题检索" in prompt
+        assert "简单单跳事实问题不要创建 coordination slot" in prompt
+        assert "coordination slot 写 180-450 字" in prompt
 
     def test_final_rules_require_synthesizing_original_question(self) -> None:
         prompt = load_static_prompt()
@@ -70,7 +75,18 @@ class TestLoadStaticPrompt:
         assert "不得暴露 slot_id、slot_question" in prompt
         assert "不得按子问题逐条机械复述" in prompt
         assert "多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释" in prompt
+        assert "如果 final slot memory 中存在 coordination slot" in prompt
+        assert "coordination slot 不应作为单独小标题机械输出" in prompt
         assert "你去上海拜访客户时，住宿标准是 500 元/晚" in prompt
+
+    def test_few_shot_covers_coordination_slot_for_multitask_questions(self) -> None:
+        prompt = load_static_prompt()
+
+        assert "示例三：客户现场多任务请求" in prompt
+        assert "`coordination_multitask_customer_site`" in prompt
+        assert "整体拆分原则、边界和记录要求" in prompt
+        assert "设备、客户数据、费用申请分别写入各自 slot" in prompt
+        assert "不要把 coordination slot 当作最终答案结构" in prompt
 
     def test_final_rules_require_evaluation_friendly_answer_style(self) -> None:
         prompt = load_static_prompt()
