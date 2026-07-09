@@ -511,6 +511,7 @@ markers = ["c4", "c5"]
 # Role
 # Hard Boundaries
 # Workflow State Machine
+# Question Understanding Rules
 # Slot Planning Rules
 # Search Rules
 # Write Slot Memory Rules
@@ -525,7 +526,8 @@ markers = ["c4", "c5"]
 - `Role`：说明 agent 是企业知识库证据研究助手，不是操作执行者。
 - `Hard Boundaries`：只能基于写入 slot memory 的证据回答；不得使用 raw search result 中未写入的信息生成 final。
 - `Workflow State Machine`：强制 tool 顺序，说明正常终止和 `exit_prompt` 终止。
-- `Slot Planning Rules`：定义 required/optional slot，说明如何从用户问题提取显式约束。
+- `Question Understanding Rules`：在 slot planning 前补全用户问题中的指代、显式任务实体和横切回答义务。
+- `Slot Planning Rules`：定义 required/optional slot，说明如何从完整问题理解中裁剪出可检索 slot。
 - `Search Rules`：只检索 required pending slots；检索入口只有 slot。
 - `Write Slot Memory Rules`：定义 slot memory card 的信息密度、引用 marker、无法回答写法。
 - `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`，并说明 final 要整合回答原始问题而不是复述 slot 结构。
@@ -539,13 +541,14 @@ Prompt 中必须明确以下状态机：
 
 ```text
 1. 读取 <user_question>
-2. 调用 upsert_answer_slots 创建 required slots
-3. 调用 search_knowledge_base 检索 pending required slots
-4. 调用 write_slot_answers 写入 slot memory card
-5. 调用 read_slot_memory("status")
-6. 若仍有 required pending slot，继续 search/write，或标注 unanswerable
-7. required slots 全部 answered/unanswerable 后，调用 read_slot_memory("final")
-8. 只基于 final slot memory 生成最终 XML 回答，并把 slot 证据整合为对原始问题的一体化回答
+2. 完成 question understanding，形成回答义务清单、显式任务实体清单和横切义务清单
+3. 调用 upsert_answer_slots 创建 required slots
+4. 调用 search_knowledge_base 检索 pending required slots
+5. 调用 write_slot_answers 写入 slot memory card
+6. 调用 read_slot_memory("status")
+7. 若仍有 required pending slot，继续 search/write，或标注 unanswerable
+8. required slots 全部 answered/unanswerable 后，调用 read_slot_memory("final")
+9. 只基于 final slot memory 生成最终 XML 回答，并把 slot 证据整合为对原始问题的一体化回答
 ```
 
 特殊终止：
@@ -560,13 +563,35 @@ Prompt 中必须明确以下状态机：
 
 禁止规则：
 
+- 禁止未完成 question understanding 就调用 `upsert_answer_slots`。
 - 禁止未调用 `upsert_answer_slots` 就检索。
 - 禁止未调用 `write_slot_answers` 就 final。
 - 正常路径下，禁止 required slot 仍 pending 时 final；`exit_prompt` 特殊终止时，pending slot 只能按证据不足处理。
 - 禁止直接从 `<search_results>` 生成 final。
 - 禁止把 optional slot 当作 required slot 覆盖完成的替代品。
 
-#### 5.7.3 Slot Planning Rules
+#### 5.7.3 Question Understanding Rules
+
+Prompt 应要求 agent 在 `upsert_answer_slots` 前先完成内部问题理解补全。这个步骤不创建 tool 参数，
+也不作为检索入口，只用于降低复杂问题中 slot 遗漏的概率。
+
+问题理解补全必须做四件事：
+
+- 展开指代：识别并补全“这些任务”“它”“不同任务”“分别”“当前事项”等指代对象。
+- 列出显式任务实体：用户已经说出的业务动作、系统、对象和场景都必须进入内部清单，例如现场处理设备故障、
+  临时访问客户数据、当天请假一天、出差后费用申请。
+- 列出横切回答义务：例如 AI 助手草稿边界、追问要求、工具调用边界、记录审计、多任务拆分、高风险事项处理顺序。
+- 标记答案限定条件：角色、地点、时间、系统、数据类型、金额、审批关系、是否本人申请等会改变答案的条件。
+
+从问题理解补全到 slot planning 时遵循：
+
+- 每个用户要求说明“要求、规则、流程、能否、如何处理”的显式任务实体，至少对应一个 required fact slot。
+- 当用户询问实体或系统的访问、使用、申请、导出、处理、提交、生成时，slot question 必须保留动作、对象、身份和场景。
+- 横切回答义务进入 coordination slot；coordination slot 不能替代具体任务的 fact slot。
+- 完整理解只用于规划 slot，不创建原问题检索路径，也不恢复“原问题检索”。
+- 如果用户问题确实无法拆解，才把忠实改写后的完整问题建成一个 required slot。
+
+#### 5.7.4 Slot Planning Rules
 
 Prompt 应要求 agent 先识别用户问题中的“回答义务”和“答案限定条件”：
 
@@ -587,7 +612,7 @@ Coordination slot 是 prompt-level 规则，不改 tool contract 或 slot data m
 任务拆分规则、AI 助手边界、审批确认或审计记录要求，不得承载具体制度事实。它不是原问题检索，不替代住宿标准、数据导出
 审批、权限申请、请假字段等具体事实 slot；简单单跳事实问题不得创建 coordination slot。
 
-#### 5.7.4 Search Rules
+#### 5.7.5 Search Rules
 
 Prompt 应明确：
 
@@ -598,7 +623,7 @@ Prompt 应明确：
 - 无法拆解时，原问题只能作为一个 required slot 的 `slot_question` 参与检索。
 - 检索返回的 `candidate_slots` 只表示召回关系，不表示事实支持。
 
-#### 5.7.5 Write Slot Memory Rules
+#### 5.7.6 Write Slot Memory Rules
 
 Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够生成 final 的压缩证据”。
 
@@ -622,10 +647,10 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 - 必须保留数字、时间、适用条件、审批人、例外条件和限制项。
 - 必须删除检索过程、相邻但无关流程、无 marker 支撑的推测。
 
-#### 5.7.6 Few-shot Examples
+#### 5.7.7 Few-shot Examples
 
 Agentic system prompt 应采用 few-shot 范式稳定拆分。规则说明仍保留，但核心行为通过
-2-4 个项目内示例固化。
+3-6 个项目内示例固化。
 
 few-shot 示例必须覆盖：
 
@@ -637,6 +662,8 @@ few-shot 示例必须覆盖：
   不让 coordination slot 承载具体制度事实。
 - 跨 slot marker 引用问题：示例应演示 `candidate_slots` 不限制 marker 只能写入哪个 slot，
   但引用 marker 的 chunk 原文必须直接支持当前 slot 的 answer。
+- 多任务完整性补全问题：示例应演示先列出显式任务实体和横切义务，再裁剪成 fact slots 与 coordination slot，
+  避免遗漏被“这些任务”“分别”等指代压缩的任务。
 - 工具调用顺序：`upsert_answer_slots` → `search_knowledge_base` → `write_slot_answers` → `read_slot_memory(status/final)` → final。
 - 禁止提前 final：required slot 未完成时继续检索或标注 unanswerable。
 - 禁止把相邻政策写入无对应 slot 的 final answer。
@@ -665,6 +692,23 @@ few-shot 示例必须覆盖：
 不要规划：
 - sudden_departure_handover: 员工突然离职或失联时如何回收权限？
 原因：这是相邻流程，不是该问题的直接诉求。
+```
+
+```markdown
+示例：现场工程师多任务请求
+用户问题：我是一名现场工程师，下周需要去客户现场处理设备故障，还需要临时访问客户数据，同时我想在当天请假一天，并且出差后需要提交费用申请。AI助手在处理这些不同任务时应该分别遵循什么要求？它生成的草稿、追问和工具调用会被记录吗？
+问题理解补全：
+- 显式任务实体：客户现场处理设备故障、临时访问客户数据、当天请假一天、出差后费用申请。
+- 横切义务：AI 助手分别处理要求、草稿边界、追问、工具调用、记录审计、多任务拆分。
+应规划 slots：
+- onsite_device_fault_process: 现场工程师去客户现场处理设备故障需要遵循哪些现场支持、设备处理或工单要求？
+- temporary_customer_data_access_requirements: 现场工程师在客户现场临时访问客户数据需要遵循哪些授权、最小权限、审批或安全要求？
+- leave_day_draft_required_fields: 当天请假一天的请假申请草稿需要哪些必要信息？
+- travel_expense_draft_requirements: 客户现场出差后的费用申请草稿需要哪些材料、费用信息或审批要求？
+- ai_audit_recording: AI助手生成的草稿、追问和工具调用是否会被记录或审计？
+- coordination_field_engineer_multitask: AI助手同时处理现场故障、客户数据访问、请假和费用申请时，应如何拆分任务、等待用户确认并处理高风险事项？
+不要遗漏：
+- onsite_device_fault_process。用户用“这些不同任务”压缩了现场处理设备故障，但该任务仍然是显式任务实体。
 ```
 
 ### 5.9 Agentic system prompt XML 标签说明
@@ -770,6 +814,8 @@ Prompt 中还必须说明：
 
 ```text
 User question
+  ↓
+question understanding
   ↓
 upsert_answer_slots
   ↓
@@ -959,13 +1005,13 @@ role_self_approval_constraint
 | `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入和 answer JSON 安全约束；工具函数体不因已解析成功的 answer 标点拒绝写入 |
 | `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools 和两个 middleware；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
 | `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
-| `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
+| `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：question understanding、slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
 | `src/knowflow/evaluation/experiment.py` | 修正 agentic adapter：`answer` 合并 `answerable` 和非空 `unanswerable`，`sources` 仍来自 final slot memory sources，继续输出 `cache_hit_rate`；不新增 slot 诊断指标 |
 | `tests/unit/agentic_rag/test_models.py` | 覆盖 slot state、marker map 清空、final_memory_read、最小监控字段默认值 |
 | `tests/unit/agentic_rag/test_tools.py` | 覆盖 slot 规划、slot-only search、candidate_slots XML、slot batch write、read_slot_memory、write 拒绝路径 |
 | `tests/unit/agentic_rag/test_service.py` | 覆盖工具注册、early final 守卫、Knowledge Memory 沉淀保护、sources 只来自 slot memory |
-| `tests/unit/agentic_rag/test_prompts.py` | 覆盖 agentic system prompt 顶层结构、few-shot、`exit_prompt`、XML 标签说明 |
+| `tests/unit/agentic_rag/test_prompts.py` | 覆盖 agentic system prompt 顶层结构、question understanding、few-shot、`exit_prompt`、XML 标签说明 |
 | `tests/unit/evaluation/` | 覆盖 agentic adapter 合并 answerable/unanswerable，且不要求后置指标字段 |
 | `tests/integration/test_agentic_rag.py` | 增加两条失败样本回归和 early final 回归 |
 
@@ -995,8 +1041,8 @@ role_self_approval_constraint
 10. 每个 tool docstring 明确 agent-facing args、runtime 注入、state 副作用、返回格式、失败处理和禁止事项。
 11. `candidate_slots` 使用 `<slot id="..." question="..." />` 属性式格式，不使用嵌套 `<slot_question>` 子标签。
 12. `configs/prompts/agentic_system.md` 明确定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>` 的语义。
-13. Agentic system prompt 包含指定顶层结构：Role、Hard Boundaries、Workflow State Machine、Slot Planning Rules、Search Rules、Write Slot Memory Rules、Read Memory And Final Rules、XML Tags、Few-shot Examples、Final Answer Format。
-14. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除和 required slot 未完成不得 final。
+13. Agentic system prompt 包含指定顶层结构：Role、Hard Boundaries、Workflow State Machine、Question Understanding Rules、Slot Planning Rules、Search Rules、Write Slot Memory Rules、Read Memory And Final Rules、XML Tags、Few-shot Examples、Final Answer Format。
+14. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除、问题理解补全和 required slot 未完成不得 final。
 15. Agentic system prompt 明确 simple fact slot 写入尺度为 180-300 字。
 16. Agentic system prompt 明确 `exit_prompt` 终止规则：禁止继续 search，只能基于 final slot memory 回答。
 17. 文档明确检索入口只有 slot；无法拆解的问题必须建成一个 required slot。
@@ -1007,6 +1053,7 @@ role_self_approval_constraint
 22. Agentic system prompt 明确多任务、流程边界、审批确认、安全复核或审计记录问题必须规划 required coordination slot，且该规则不改变 tool contract。
 23. Agentic system prompt 明确 fact slot 原子性、coordination slot 不承载具体制度事实，以及 `candidate_slots` 只是召回来源提示。
 24. `write_slot_answers` docstring 明确允许跨 slot marker 引用，但 answer 必须由引用 marker 的 chunk 原文直接支持。
+25. Agentic system prompt 明确 `upsert_answer_slots` 前必须完成问题理解补全，展开指代并保证每个显式任务实体至少进入一个 required fact slot。
 
 集成测试：
 

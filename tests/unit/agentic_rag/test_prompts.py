@@ -23,6 +23,7 @@ class TestLoadStaticPrompt:
             "# Role",
             "# Hard Boundaries",
             "# Workflow State Machine",
+            "# Question Understanding Rules",
             "# Slot Planning Rules",
             "# Search Rules",
             "# Write Slot Memory Rules",
@@ -73,6 +74,12 @@ class TestLoadStaticPrompt:
         assert "candidate_slots 只是召回来源提示" in prompt
         assert "允许引用由其他 slot 召回的 marker" in prompt
         assert "answer 必须被引用 marker 的 chunk 原文直接支持" in prompt
+        assert "upsert_answer_slots 前必须先完成问题理解补全" in prompt
+        assert "展开指代：这些任务、它、不同任务、分别、当前事项" in prompt
+        assert "列出显式任务实体" in prompt
+        assert "每个显式任务至少对应一个 required fact slot" in prompt
+        assert "完整理解只用于规划 slot，不作为原问题检索" in prompt
+        assert "slot_question 必须保留动作、对象、身份和场景" in prompt
 
     def test_final_rules_require_synthesizing_original_question(self) -> None:
         prompt = load_static_prompt()
@@ -101,6 +108,15 @@ class TestLoadStaticPrompt:
         assert "示例五：跨 slot marker 引用" in prompt
         assert "candidate_slots 不限制 marker 只能写入哪个 slot" in prompt
         assert "只要 `c1` 原文直接支持请假草稿字段" in prompt
+
+        assert "示例六：多任务完整性补全" in prompt
+        assert "`onsite_device_fault_process`" in prompt
+        assert "`temporary_customer_data_access_requirements`" in prompt
+        assert "`leave_day_draft_required_fields`" in prompt
+        assert "`travel_expense_draft_requirements`" in prompt
+        assert "`ai_audit_recording`" in prompt
+        assert "`coordination_field_engineer_multitask`" in prompt
+        assert "不得遗漏客户现场处理设备故障" in prompt
 
     def test_final_rules_require_evaluation_friendly_answer_style(self) -> None:
         prompt = load_static_prompt()

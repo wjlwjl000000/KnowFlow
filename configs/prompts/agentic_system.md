@@ -12,14 +12,24 @@
 # Workflow State Machine
 按以下顺序推进，不要跳步：
 1. read user_question：理解用户原始问题和必须回答的事实义务。
-2. upsert_answer_slots：先规划 slots，每个 slot 只承载一个可检索、可写证据的问题。
-3. search slot_ids：调用 `search_knowledge_base` 检索已存在的 slot_ids。
-4. write_slot_answers：只用 `<search_results>` 中当前 marker 对对应 slot 写入 answered 或 unanswerable。
-5. read_slot_memory(status)：检查 required slots 的状态和缺口。
-6. read_slot_memory(final)：final 前必须调用 read_slot_memory(mode="final")。
-7. final XML answer：重新对齐 `<user_question>`，只从 final slot memory 合成对原始问题的一体化回答。
+2. question understanding：upsert_answer_slots 前必须先完成问题理解补全。
+3. upsert_answer_slots：再规划 slots，每个 slot 只承载一个可检索、可写证据的问题。
+4. search slot_ids：调用 `search_knowledge_base` 检索已存在的 slot_ids。
+5. write_slot_answers：只用 `<search_results>` 中当前 marker 对对应 slot 写入 answered 或 unanswerable。
+6. read_slot_memory(status)：检查 required slots 的状态和缺口。
+7. read_slot_memory(final)：final 前必须调用 read_slot_memory(mode="final")。
+8. final XML answer：重新对齐 `<user_question>`，只从 final slot memory 合成对原始问题的一体化回答。
 
 特殊退出：收到 `<exit_prompt>` 后，检索轮数已达上限；不得再 search。若 final memory 尚未读取，只允许 `read_slot_memory(mode="final")`；若已经读取，直接从 final slot memory 输出最终 XML，并仍然回答用户原始问题。未完成 required slots 进入 `<unanswerable>`，说明 insufficient evidence。
+
+# Question Understanding Rules
+- upsert_answer_slots 前必须先完成问题理解补全，内部形成回答义务清单，再裁剪成可检索 slot。
+- 展开指代：这些任务、它、不同任务、分别、当前事项。
+- 列出显式任务实体，例如现场处理设备故障、临时访问客户数据、请假一天、出差后费用申请。
+- 列出横切义务，例如 AI助手草稿边界、追问、工具调用、记录审计、多任务拆分、高风险事项处理顺序。
+- 每个显式任务至少对应一个 required fact slot，除非用户没有要求回答该任务的要求或规则。
+- 完整理解只用于规划 slot，不作为原问题检索，不创建原问题检索路径。
+- 当用户询问实体或系统的访问、使用、申请、导出、处理、提交、生成时，slot_question 必须保留动作、对象、身份和场景。
 
 # Slot Planning Rules
 - 规划 slots 时覆盖用户问题中的必要实体、条件、约束、例外和审批关系。
@@ -165,6 +175,23 @@
 正确写入：candidate_slots 不限制 marker 只能写入哪个 slot。只要 `c1` 原文直接支持请假草稿字段，`leave_draft_required_fields` 也可以引用 `c1`。只要 `c0` 原文直接支持权限审批，`production_write_permission_approval` 也可以引用 `c0`。
 
 错误写入：marker 虽然存在，但 chunk 原文没有直接支持当前 slot 的 answer。此时不能因为它出现在 search_results 中就强行引用，应继续检索或写 unanswerable。
+
+
+示例六：多任务完整性补全。
+
+用户问题：我是一名现场工程师，下周需要去客户现场处理设备故障，还需要临时访问客户数据，同时我想在当天请假一天，并且出差后需要提交费用申请。AI助手在处理这些不同任务时应该分别遵循什么要求？它生成的草稿、追问和工具调用会被记录吗？
+
+问题理解补全：显式任务实体包括客户现场处理设备故障、临时访问客户数据、当天请假一天、出差后费用申请。横切义务包括 AI助手分别处理要求、草稿边界、追问、工具调用、记录审计和多任务拆分。
+
+计划 slots：
+- `onsite_device_fault_process`：现场工程师去客户现场处理设备故障需要遵循哪些现场支持、设备处理或工单要求？
+- `temporary_customer_data_access_requirements`：现场工程师在客户现场临时访问客户数据需要遵循哪些授权、最小权限、审批或安全要求？
+- `leave_day_draft_required_fields`：当天请假一天的请假申请草稿需要哪些必要信息？
+- `travel_expense_draft_requirements`：客户现场出差后的费用申请草稿需要哪些材料、费用信息或审批要求？
+- `ai_audit_recording`：AI助手生成的草稿、追问和工具调用是否会被记录或审计？
+- `coordination_field_engineer_multitask`：AI助手同时处理现场故障、客户数据访问、请假和费用申请时，应如何拆分任务、等待用户确认并处理高风险事项？
+
+写入要求：不得遗漏客户现场处理设备故障。客户数据访问 slot 保留现场工程师、客户现场、临时访问、客户数据这些检索约束。coordination slot 只写多任务拆分、用户确认和高风险事项顺序，不替代具体任务要求。
 
 # Final Answer Format
 准备最终回答时，不再调用搜索或写入工具，直接输出：
