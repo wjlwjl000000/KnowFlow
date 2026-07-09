@@ -80,7 +80,7 @@ def faithfulness_evaluator(
     return {"score": score, "explanation": reason}
 
 
-def factual_correctness_evaluator(
+def answer_correctness_evaluator(
     input: dict[str, Any],
     output: dict[str, Any],
     expected: dict[str, Any],
@@ -88,17 +88,19 @@ def factual_correctness_evaluator(
     metric_factory: MetricFactory,
     **kwargs: Any,
 ) -> dict:
-    """Score factual recall of answer against reference answer."""
-    metric = metric_factory()
-    try:
-        result = metric.score(
-            response=output["answer"],
-            reference=expected["reference"],
-        )
-        reason = getattr(result, "reason", "") or ""
-        return {"score": float(result.value), "explanation": str(reason)}
-    finally:
-        _close_metric_clients(metric)
+    """Score answer correctness against reference answer.
+
+    Uses Ragas AnswerCorrectness with factuality-only weights in the experiment
+    runner, so the score is based on statement-level TP/FP/FN coverage rather
+    than raw answer/reference recall.
+    """
+    score, reason = _score(
+        metric_factory,
+        user_input=input["user_input"],
+        response=output["answer"],
+        reference=expected["reference"],
+    )
+    return {"score": score, "explanation": reason}
 
 
 def context_precision_evaluator(

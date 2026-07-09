@@ -11,10 +11,10 @@ evaluator functions directly — they are the core of what the registry wraps.
 import pytest
 
 from knowflow.evaluation.evaluators import (
+    answer_correctness_evaluator,
     cache_hit_rate_evaluator,
     context_precision_evaluator,
     context_recall_evaluator,
-    factual_correctness_evaluator,
     faithfulness_evaluator,
     non_llm_context_recall_evaluator,
 )
@@ -25,7 +25,7 @@ EVALUATOR_FUNCTIONS: dict[str, object] = {
     "faithfulness": faithfulness_evaluator,
     "context_precision": context_precision_evaluator,
     "context_recall": context_recall_evaluator,
-    "factual_correctness": factual_correctness_evaluator,
+    "answer_correctness": answer_correctness_evaluator,
     "non_llm_context_recall": non_llm_context_recall_evaluator,
     "cache_hit_rate": cache_hit_rate_evaluator,
 }

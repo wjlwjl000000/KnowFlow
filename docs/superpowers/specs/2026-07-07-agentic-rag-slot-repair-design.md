@@ -848,7 +848,7 @@ Agent 返回后，`AgenticRAGService.ask()` 检查：
 
 验收目标先聚焦现有指标：
 
-- `factual_correctness`
+- `answer_correctness`
 - `faithfulness`
 - `non_llm_context_recall`
 - `cache_hit_rate`
@@ -1018,7 +1018,7 @@ role_self_approval_constraint
 评估验证：
 
 - 使用同一评估集对比 Runtime RAG 基线、修复前 Agentic RAG、修复后 Agentic RAG。
-- 验证修复后 Agentic RAG 的 `factual_correctness`、`faithfulness`、`non_llm_context_recall`、`cache_hit_rate` 高于对应基线；若某项没有 Runtime RAG 对应字段，则至少不得低于修复前 Agentic RAG。
+- 验证修复后 Agentic RAG 的 `answer_correctness`、`faithfulness`、`non_llm_context_recall`、`cache_hit_rate` 高于对应基线；若某项没有 Runtime RAG 对应字段，则至少不得低于修复前 Agentic RAG。
 - 不把 slot coverage 等后置指标作为本期验收项。
 
 ## 13. 设计取舍

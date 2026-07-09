@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from knowflow.evaluation.evaluators import (
+    answer_correctness_evaluator,
     context_precision_evaluator,
     context_recall_evaluator,
-    factual_correctness_evaluator,
     faithfulness_evaluator,
 )
 
@@ -76,25 +76,26 @@ def test_faithfulness_evaluator_returns_score_and_reason() -> None:
     }]
 
 
-def test_factual_correctness_evaluator_returns_score_and_reason() -> None:
+def test_answer_correctness_evaluator_returns_score_and_reason() -> None:
     metric = FakeMetric()
 
-    result = factual_correctness_evaluator(
+    result = answer_correctness_evaluator(
         INPUT, OUTPUT, EXPECTED, metric_factory=lambda: metric
     )
 
     assert result == {"score": 0.75, "explanation": ""}
     assert metric.calls == [{
+        "user_input": "差旅额度是多少？",
         "response": "每天 500 元。",
         "reference": "每天 500 元。",
     }]
 
 
-def test_factual_correctness_evaluator_handles_missing_reference() -> None:
+def test_answer_correctness_evaluator_handles_missing_reference() -> None:
     metric = FakeMetric()
 
     with pytest.raises(KeyError):
-        factual_correctness_evaluator(
+        answer_correctness_evaluator(
             INPUT, OUTPUT, {}, metric_factory=lambda: metric
         )
 

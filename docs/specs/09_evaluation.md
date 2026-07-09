@@ -71,18 +71,19 @@ v1 使用 Ragas，指标按评估模式配置：
 faithfulness
 context_precision
 non_llm_context_recall
-factual_correctness(recall)    # 替代 answer_relevancy
+answer_correctness            # Ragas AnswerCorrectness factuality-only
 ```
 
-**AgenticRAG（3 指标）：**
+**AgenticRAG（4 指标）：**
 ```text
 faithfulness
-context_recall
-factual_correctness(recall)
+non_llm_context_recall
+answer_correctness
+cache_hit_rate
 ```
 
 > AgenticRAG 不含 `context_precision`：source_pool 的 chunk 均为 LLM 主动引用，precision 天然趋近 1.0，无区分度。
-> `factual_correctness(recall)` 替代 `answer_relevancy`：直接比较 answer 与 reference 的事实覆盖度，解决"答案相关但不正确"的评估盲区。
+> `answer_correctness` 使用 Ragas 内置 AnswerCorrectness，配置为 `weights=[1.0, 0.0]` 和 `beta=2.0`，按 statement-level TP/FP/FN 评估 answer 对 reference 关键事实的覆盖。
 
 指标组合通过 `configs/config.yaml` 的 `evaluation.evaluator_sets` 配置，按 `--mode` 参数（`runtime_rag` / `agentic_rag`）调度。
 

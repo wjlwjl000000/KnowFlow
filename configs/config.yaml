@@ -50,11 +50,11 @@ evaluation:
       - faithfulness
       - context_precision
       - non_llm_context_recall
-      - factual_correctness
+      - answer_correctness
     agentic_rag:
       - faithfulness
       - non_llm_context_recall
-      - factual_correctness
+      - answer_correctness
       - cache_hit_rate
 agentic_rag:
   enabled: true

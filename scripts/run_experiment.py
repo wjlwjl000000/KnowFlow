@@ -51,18 +51,18 @@ from phoenix.client import Client
 import knowflow._compat  # noqa: F401  isort: skip
 
 from ragas.llms import llm_factory
+from ragas.metrics.collections.answer_correctness import AnswerCorrectness
 from ragas.metrics.collections.context_precision import ContextPrecisionWithReference
 from ragas.metrics.collections.context_recall import ContextRecall
-from ragas.metrics.collections.factual_correctness import FactualCorrectness
 from ragas.metrics.collections.faithfulness import Faithfulness
 from ragas.metrics import NonLLMContextRecall
 
 from knowflow.config import load_runtime_config
 from knowflow.evaluation.evaluators import (
+    answer_correctness_evaluator,
     cache_hit_rate_evaluator,
     context_precision_evaluator,
     context_recall_evaluator,
-    factual_correctness_evaluator,
     faithfulness_evaluator,
     non_llm_context_recall_evaluator,
 )
@@ -112,12 +112,12 @@ def _make_context_recall(make_llm):
     return evaluate
 
 
-def _make_factual_correctness(make_llm):
-    @create_evaluator(name="factual_correctness", kind="LLM")
+def _make_answer_correctness(make_llm):
+    @create_evaluator(name="answer_correctness", kind="LLM")
     def evaluate(input, output, expected):
         llm = make_llm()
-        metric = FactualCorrectness(llm=llm, mode="recall")
-        return factual_correctness_evaluator(input, output, expected, metric_factory=lambda: metric)
+        metric = AnswerCorrectness(llm=llm, weights=[1.0, 0.0], beta=2.0)
+        return answer_correctness_evaluator(input, output, expected, metric_factory=lambda: metric)
     return evaluate
 
 
@@ -140,7 +140,7 @@ EVALUATOR_REGISTRY: dict[str, Callable] = {
     "faithfulness": _make_faithfulness,
     "context_precision": _make_context_precision,
     "context_recall": _make_context_recall,
-    "factual_correctness": _make_factual_correctness,
+    "answer_correctness": _make_answer_correctness,
     "non_llm_context_recall": _make_non_llm_context_recall,
     "cache_hit_rate": _make_cache_hit_rate,
 }
