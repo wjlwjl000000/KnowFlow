@@ -86,10 +86,6 @@ def format_slot_memory_xml(answer_slots: dict[str, dict], mode: str) -> str:
         )
         parts.append(f"    <question>{escape(str(slot.get('slot_question', '')))}</question>")
         parts.append(f"    <answer>{escape(str(slot.get('answer', '')))}</answer>")
-        parts.append("    <markers>")
-        for marker in slot.get("markers", []) or []:
-            parts.append(f"      <marker>{escape(str(marker))}</marker>")
-        parts.append("    </markers>")
         parts.append("  </slot>")
 
     parts.append("</slot_memory>")

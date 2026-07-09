@@ -83,12 +83,14 @@ class TestToolSchemas:
             assert "runtime" not in schema.get("properties", {})
             assert "runtime" not in schema.get("required", [])
 
-    def test_write_slot_answers_docstring_describes_cross_slot_markers(self) -> None:
+    def test_write_slot_answers_docstring_describes_optional_markers(self) -> None:
         docstring = make_write_slot_answers().__doc__ or ""
 
-        assert "candidate_slots" in docstring
-        assert "retrieval hints" in docstring
-        assert "may cite a marker returned for another slot" in docstring
+        assert "markers are optional" in docstring
+        assert "source_pool is populated" in docstring
+        assert "search_knowledge_base" in docstring
+        assert "The agent" in docstring
+        assert "does not need to cite every supporting chunk" in docstring
 
 
 class TestBuildSearchResultsXML:
@@ -261,6 +263,89 @@ class TestSearchKnowledgeBase:
         assert "sub_queries" not in result.update
         assert "mastered_info" not in result.update
         assert "<candidate_slots>" in result.update["messages"][0].content
+
+    def test_search_adds_all_unique_chunks_to_source_pool(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(
+            return_value=[
+                _make_candidate_node("aaaaaaaa", "Shared policy paragraph", 0.9),
+                _make_candidate_node("bbbbbbbb", "Second supporting paragraph", 0.8),
+                _make_candidate_node("cccccccc", "Shared policy paragraph", 0.7),
+            ]
+        )
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {
+                "slot_one": _slot("slot_one"),
+                "slot_two": _slot("slot_two"),
+            },
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 3,
+            "next_marker_index": 0,
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = asyncio.run(search_fn(slot_ids=["slot_one", "slot_two"], runtime=runtime))
+
+        assert result.update["source_pool"] == [
+            {
+                "chunk_id": "aaaaaaaa",
+                "content": "Shared policy paragraph",
+                "title": "Test Document",
+                "source_path": "/test/doc.md",
+            },
+            {
+                "chunk_id": "bbbbbbbb",
+                "content": "Second supporting paragraph",
+                "title": "Test Document",
+                "source_path": "/test/doc.md",
+            },
+        ]
+
+    def test_search_source_pool_skips_chunks_already_in_state(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(
+            return_value=[
+                _make_candidate_node("aaaaaaaa", "Already recalled paragraph", 0.9),
+                _make_candidate_node("bbbbbbbb", "New recalled paragraph", 0.8),
+            ]
+        )
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [
+                {
+                    "chunk_id": "aaaaaaaa",
+                    "content": "Already recalled paragraph",
+                    "title": "Test Document",
+                    "source_path": "/test/doc.md",
+                }
+            ],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 3,
+            "next_marker_index": 0,
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        assert result.update["source_pool"] == [
+            {
+                "chunk_id": "bbbbbbbb",
+                "content": "New recalled paragraph",
+                "title": "Test Document",
+                "source_path": "/test/doc.md",
+            }
+        ]
 
     def test_rejects_unknown_slot_id(self) -> None:
         retrieval_service = MagicMock()
@@ -442,7 +527,7 @@ class TestSearchKnowledgeBase:
 
 
 class TestWriteSlotAnswers:
-    def test_writes_answered_slot_and_sources(self) -> None:
+    def test_writes_answered_slot_and_optional_debug_sources(self) -> None:
         state: dict = {
             "answer_slots": {"lodging_standard_shanghai": _slot("lodging_standard_shanghai")},
             "source_pool": [],
@@ -480,9 +565,40 @@ class TestWriteSlotAnswers:
                 "source_path": "/docs/travel.md",
             }
         ]
-        assert result.update["source_pool"] == slot["sources"]
+        assert result.update["source_pool"] == []
         assert result.update["marker_to_chunk_id"] == {}
         assert "<slot_memory" not in result.update["messages"][0].content
+
+    def test_writes_answered_slot_without_markers(self) -> None:
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [
+                {
+                    "chunk_id": "doc_1",
+                    "content": "Search already populated the source pool.",
+                    "title": "Doc",
+                    "source_path": "/docs/doc.md",
+                }
+            ],
+            "marker_to_chunk_id": {},
+            "write_rejections": {},
+        }
+        runtime = _make_fake_runtime(state)
+
+        result = make_write_slot_answers()(
+            slot_ids=["slot_one"],
+            statuses=["answered"],
+            answers=["Answer written from recalled evidence."],
+            runtime=runtime,
+        )
+
+        slot = result.update["answer_slots"]["slot_one"]
+        assert slot["status"] == "answered"
+        assert slot["answer"] == "Answer written from recalled evidence."
+        assert slot["markers"] == []
+        assert slot["sources"] == []
+        assert result.update["source_pool"] == []
+        assert result.update["marker_to_chunk_id"] == {}
 
     def test_accepts_parsed_answer_with_json_unsafe_punctuation(self) -> None:
         state: dict = {
@@ -648,10 +764,9 @@ class TestWriteSlotAnswers:
         [
             (["slot_one"], ["answered", "answered"], ["Answer"], [["c0"]]),
             (["slot_one"], ["unsupported"], ["Answer"], [["c0"]]),
-            (["slot_one"], ["answered"], ["Answer"], [[]]),
         ],
     )
-    def test_rejects_invalid_args_status_or_answered_without_marker(
+    def test_rejects_invalid_args_or_status(
         self,
         slot_ids: list[str],
         statuses: list[str],

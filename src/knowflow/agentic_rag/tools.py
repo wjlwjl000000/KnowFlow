@@ -115,6 +115,22 @@ def _source_from_marker_entry(entry: dict) -> dict:
     }
 
 
+def _new_source_pool_entries(marker_map: dict[str, dict], existing_source_pool: list[dict]) -> list[dict]:
+    seen_sources = {
+        item.get("content") or item.get("chunk_id")
+        for item in existing_source_pool
+        if item.get("content") or item.get("chunk_id")
+    }
+    new_source_pool: list[dict] = []
+    for entry in marker_map.values():
+        source = _source_from_marker_entry(entry)
+        key = source.get("content") or source.get("chunk_id")
+        if key and key not in seen_sources:
+            seen_sources.add(key)
+            new_source_pool.append(source)
+    return new_source_pool
+
+
 def make_write_slot_answers():
     """Factory: create the write_slot_answers tool function."""
 
@@ -122,8 +138,8 @@ def make_write_slot_answers():
         slot_ids: list[str],
         statuses: list[str],
         answers: list[str],
-        markers: list[list[str]],
         runtime: ToolRuntime,
+        markers: list[list[str]] | None = None,
     ) -> Command:
         """Write one or more answer slot memory cards.
 
@@ -137,17 +153,17 @@ def make_write_slot_answers():
                 fragments. Keep digits and English letters when needed, but
                 express symbols in Chinese words, for example "500元每晚",
                 "24小时内", "L3至L4". When multiple chunks support the same
-                conclusion, cite all supporting markers and merge the answer
-                into one or two factual sentences instead of listing chunks.
-            markers: Per-slot evidence markers from active search results.
-                candidate_slots are retrieval hints, not write-permission
-                boundaries. You may cite a marker returned for another slot
-                when the chunk text directly supports this slot's answer.
-                Consecutive searches before this write keep their markers
-                active; a successful write clears the active marker map.
+                conclusion, merge the answer into one or two factual sentences
+                instead of listing chunks.
             runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
                 must not supply this argument.
+            markers: Optional per-slot evidence markers for debugging only.
+                markers are optional because source_pool is populated by
+                search_knowledge_base using every recalled chunk. The agent
+                does not need to cite every supporting chunk. If markers are
+                provided, they must exist in the active search results.
         """
+        markers = markers if markers is not None else [[] for _ in slot_ids]
         if not (len(slot_ids) == len(statuses) == len(answers) == len(markers)):
             return Command(update={
                 "write_rejections": _rejection_delta("invalid_args"),
@@ -159,7 +175,6 @@ def make_write_slot_answers():
 
         slots = dict(runtime.state.get("answer_slots", {}) or {})
         marker_map = dict(runtime.state.get("marker_to_chunk_id", {}) or {})
-        existing_source_pool = list(runtime.state.get("source_pool", []) or [])
         allowed_statuses = {"answered", "unanswerable"}
 
         normalized_batches: list[list[str]] = []
@@ -176,15 +191,6 @@ def make_write_slot_answers():
                 })
 
             normalized_markers = [_normalize_marker(marker) for marker in marker_list]
-            if status == "answered" and not normalized_markers:
-                return Command(update={
-                    "write_rejections": _rejection_delta("invalid_args"),
-                    "messages": _tool_message(
-                        f"Error: answered slot_id={slot_id} requires at least one marker.",
-                        runtime,
-                    ),
-                })
-
             for marker in normalized_markers:
                 if marker not in marker_map:
                     return Command(update={
@@ -194,12 +200,6 @@ def make_write_slot_answers():
             normalized_batches.append(normalized_markers)
 
         updated_slots: dict[str, dict] = {}
-        new_source_pool: list[dict] = []
-        seen_sources = {
-            item.get("content") or item.get("chunk_id")
-            for item in existing_source_pool
-            if item.get("content") or item.get("chunk_id")
-        }
 
         for slot_id, status, answer, normalized_markers in zip(
             slot_ids,
@@ -218,12 +218,6 @@ def make_write_slot_answers():
             )
             slot.update(card.model_dump(exclude={"slot_id"}))
             updated_slots[slot_id] = slot
-
-            for source in slot_sources:
-                key = source.get("content") or source.get("chunk_id")
-                if key and key not in seen_sources:
-                    seen_sources.add(key)
-                    new_source_pool.append(source)
 
         content = _append_exit_prompt_if_exhausted(
             f"Wrote {len(updated_slots)} answer slot(s). Search marker map cleared.",
@@ -259,7 +253,7 @@ def make_write_slot_answers():
 
         return Command(update={
             "answer_slots": updated_slots,
-            "source_pool": new_source_pool,
+            "source_pool": [],
             "marker_to_chunk_id": {},
             "messages": message_updates,
         })
@@ -477,9 +471,14 @@ def make_search_knowledge_base(
             start_offset=start_offset,
         )
         active_marker_map.update(marker_map)
+        new_source_pool = _new_source_pool_entries(
+            marker_map,
+            list(state.get("source_pool", []) or []),
+        )
 
         return Command(update={
             "remaining_searches": new_remaining,
+            "source_pool": new_source_pool,
             "marker_to_chunk_id": active_marker_map,
             "next_marker_index": start_offset + len(marker_map),
             "messages": _tool_message(

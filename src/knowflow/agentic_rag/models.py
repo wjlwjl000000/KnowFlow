@@ -59,6 +59,19 @@ def _replace_marker_dicts(left: dict[str, dict], right: dict[str, dict]) -> dict
     return dict(right or {})
 
 
+def _merge_source_pool(left: list[dict], right: list[dict]) -> list[dict]:
+    result: list[dict] = []
+    seen: set[str] = set()
+    for item in [*(left or []), *(right or [])]:
+        key = item.get("content") or item.get("chunk_id")
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        result.append(item)
+    return result
+
+
 def _merge_write_rejections(left: dict[str, int], right: dict[str, int]) -> dict[str, int]:
     base = WriteRejections().model_dump()
     base.update(left or {})
@@ -76,7 +89,7 @@ class KnowFlowAgentState(AgentState):
 
     sub_queries: Annotated[list[str], add]
     mastered_info: Annotated[list[str], _merge_mastered_info]
-    source_pool: Annotated[list[dict], add]
+    source_pool: Annotated[list[dict], _merge_source_pool]
     marker_to_chunk_id: Annotated[dict[str, dict], _replace_marker_dicts]
     remaining_searches: int
     answer_slots: Annotated[dict[str, dict], _merge_answer_slots]

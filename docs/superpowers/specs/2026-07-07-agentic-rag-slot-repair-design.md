@@ -104,16 +104,21 @@ Owner: KnowFlow
 这个设计是对的，继续保留。不要改成“按 slot 分组重复返回 chunk”，否则相同 chunk
 会在多个 slot 下重复出现，增加上下文压力。
 
-### 4.3 沿用 marker 引用机制
-
-继续让 agent 在 write 阶段通过 marker 引用证据，而不是暴露真实 chunk_id。
+### 4.3 重设计引用来源
 
 保留：
 
-- marker 是 agent 可见的短标识。
+- search result XML 继续给每个 chunk 分配短 marker，便于调试和定位 trace。
 - `marker_to_chunk_id` 是系统内部映射。
-- `source_pool` 继续从 marker 解析后沉淀真实引用。
 - search result 在 write 后被清理，避免 raw chunk 长期留在上下文里。
+
+重设计：
+
+- agent 不再负责选择、穷尽或提交引用 marker。
+- `search_knowledge_base` 每次把本轮返回的所有去重 chunk 直接写入 `source_pool`。
+- `source_pool` 使用 content 或 chunk_id 去重并保留首次召回顺序。
+- final answer 的 `sources` 和 `citations` 由系统从 `source_pool` 自动生成。
+- `write_slot_answers.markers` 降级为可选调试字段；传入时仍校验 marker 是否存在，不传或传空不影响 answered 写入。
 
 需要修正：
 
@@ -323,8 +328,8 @@ def search_knowledge_base(
 - 表示“该 chunk 被哪些 slot question 召回”。
 - 不表示 chunk 内容已经被确认能支撑该 slot。
 - write 时仍由模型判断证据是否真实支撑答案。
-- 工具层不把它作为写入权限边界；只要 marker 存在于当前 `<search_results>`，即可被引用。
-- prompt 要求 agent 只有在 chunk 原文直接支持当前 slot 的 answer 时才引用该 marker。
+- 工具层不把它作为写入权限边界；它只帮助 agent 理解 chunk 是由哪些 slot 召回的。
+- prompt 要求 agent 只有在已召回 chunk 原文直接支持当前 slot 时才把事实写入 slot memory。
 
 检索只针对已规划的 slots，系统不提供第二种检索入口。
 
@@ -332,13 +337,13 @@ def search_knowledge_base(
 等于用户原问题或忠实改写后的完整问题。它仍然通过 `search_knowledge_base(slot_ids)`
 检索，不是额外通道。
 
-marker 校验只保证引用的 marker 来自当前 active evidence map，不再按 `candidate_slots` 限制目标 `slot_id`：
+marker 校验只适用于 agent 显式传入可选 `markers` 的调试场景，不再是 answered 的必要条件：
 
 - marker 存在于当前 `marker_to_chunk_id`。
 - 当前 `marker_to_chunk_id` 包含本次 write 前连续多轮 search 累积的 marker。
 - 每轮 search 只新增 marker，并使用 `next_marker_index` 单调递增编号，不能从 `c0` 重新覆盖旧 marker。
 - write 成功后清空 `marker_to_chunk_id`，后续 search 从新的 `next_marker_index` 继续编号。
-- marker 的 chunk 原文必须直接支持当前 slot 的 answer，该语义约束由 prompt 和模型判断承担。
+- 即使 agent 不传 marker，slot answer 仍必须由已召回 chunk 原文直接支持，该语义约束由 prompt 和模型判断承担。
 
 内部 marker map 扩展为：
 
@@ -361,7 +366,7 @@ write_slot_answers(
     slot_ids: list[str],
     statuses: list[str],
     answers: list[str],
-    markers: list[list[str]],
+    markers: list[list[str]] | None = None,
 )
 ```
 
@@ -372,8 +377,8 @@ def write_slot_answers(
     slot_ids: list[str],
     statuses: list[str],
     answers: list[str],
-    markers: list[list[str]],
     runtime: ToolRuntime,
+    markers: list[list[str]] | None = None,
 ) -> Command:
     ...
 ```
@@ -385,10 +390,10 @@ def write_slot_answers(
 
 写入规则：
 
-- `answered` 必须有至少一个有效 marker。
-- `unanswerable` 可以没有 marker，但 `answer` 必须说明具体原因。
+- `answered` 不要求 marker，但 `answer` 必须来自已召回 chunk 的直接支持。
+- `unanswerable` 的 `answer` 必须说明具体原因。
 - 每个 `slot_id` 必须存在。
-- 每个 marker 必须来自当前 active evidence map。
+- 若传入 marker，每个 marker 必须来自当前 active evidence map。
 - `candidate_slots` 不是写入权限边界，工具不因跨 slot marker 引用而拒绝。
 - 工具原子化：任一数组长度不一致、slot 不存在、marker 不存在或状态非法，则整批拒绝写入。
 - `write_slot_answers` 不因为已解析成功的 `answer` 含引号、反斜杠、斜杠或其他标点而拒绝写入；这些字符的限制属于 prompt/docstring 的 JSON 生成预防，不属于工具函数体内的业务校验。
@@ -485,7 +490,7 @@ slot memory card，必须足够支撑最终回答。
 - 检索过程描述。
 - 与原问题无关的邻近流程。
 - 重复表述。
-- 未被 marker 支撑的推测。
+- 未被已召回 chunk 直接支撑的推测。
 
 长度建议：
 
@@ -533,7 +538,7 @@ markers = ["c4", "c5"]
 - `Question Understanding Rules`：在 slot planning 前补全用户问题中的指代、回答焦点主体、显式任务实体和横切回答义务。
 - `Slot Planning Rules`：定义 required/optional slot，说明如何从完整问题理解中裁剪出可检索 slot。
 - `Search Rules`：只检索 required pending slots；检索入口只有 slot。
-- `Write Slot Memory Rules`：定义 slot memory card 的信息密度、引用 marker、无法回答写法。
+- `Write Slot Memory Rules`：定义 slot memory card 的信息密度、source_pool 自动引用来源、无法回答写法。
 - `Read Memory And Final Rules`：final 前必须 `read_slot_memory("final")`，并说明 final 要整合回答原始问题而不是复述 slot 结构。
 - `XML Tags`：定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>`。
 - `Few-shot Examples`：用项目内案例演示正确和错误拆分。
@@ -637,10 +642,11 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 
 写入要求：
 
-- `answered` 必须引用 marker。
-- `candidate_slots` 只是召回来源提示，不是 marker 写入权限边界。
-- 允许引用由其他 slot 召回的 marker，但 `answer` 必须被引用 marker 的 chunk 原文直接支持。
-- 若引用 marker 的 chunk 原文不能直接支持当前 slot，当前 slot 应继续检索或写 `unanswerable`。
+- `answered` 不要求填写 marker；marker 只是可选调试线索。
+- `source_pool` 由 search 自动全量沉淀，最终 sources 由系统从 `source_pool` 去重生成。
+- `candidate_slots` 只是召回来源提示，不是写入权限边界。
+- `answer` 必须被已召回 chunk 的原文直接支持。
+- 若已召回 chunk 不能直接支持当前 slot，当前 slot 应继续检索或写 `unanswerable`。
 - `unanswerable` 必须说明证据不足或未命中原因。
 - 简单事实 slot 写 180-300 字。
 - 流程或例外 slot 写 180-450 字。
@@ -650,12 +656,10 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 - 为降低小模型 tool args JSON 解析失败率，`answers` 只能使用中文逗号 `，` 和中文句号 `。` 作为标点。
 - `answers` 禁止引号、反斜杠、冒号、分号、括号、方括号、尖括号、项目符号、Markdown、XML 和 JSON 片段。
 - 数字和英文字母可以保留，但符号用中文表达，例如 `500元每晚`、`24小时内`、`L3至L4`。
-- 多个 chunk 支持同一结论时，`markers` 引用所有支持 marker，`answer` 合并成一句或两句事实，不逐 chunk 罗列。
+- 多个 chunk 支持同一结论时，`answer` 合并成一句或两句事实，不逐 chunk 罗列。
 - `unanswerable` 的 answer 也要短，例如 `未找到关于审批人的明确证据。`
 - 必须保留数字、时间、适用条件、审批人、例外条件和限制项。
-- 必须删除检索过程、相邻但无关流程、无 marker 支撑的推测。
-- marker 引用只需要 micro-example：`candidate_slots` 不限制 marker 只能写入哪个 slot；
-  只要 marker 原文直接支持当前 slot 的 answer，就可以引用，否则继续检索或写 `unanswerable`。
+- 必须删除检索过程、相邻但无关流程、无已召回证据支撑的推测。
 
 #### 5.7.7 Few-shot Examples
 
@@ -1009,17 +1013,17 @@ role_self_approval_constraint
 
 | 文件 | 明确改动内容 |
 |---|---|
-| `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
+| `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；`source_pool` 使用有序去重 reducer，承载所有已召回 chunk；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
 | `src/knowflow/agentic_rag/middleware.py` | 保留 `@dynamic_prompt` 注入 Knowledge Memory；新增 `@after_model` invalid tool-call guard，监测已注册 tool 的 `invalid_tool_calls`，插入短错误 ToolMessage 并 `jump_to="model"` |
-| `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入和 answer JSON 安全约束；工具函数体不因已解析成功的 answer 标点拒绝写入 |
+| `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`，并把每轮返回的全部去重 chunk 写入 `source_pool`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers=None)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入、answer JSON 安全约束和 marker 可选；工具函数体不因已解析成功的 answer 标点拒绝写入 |
 | `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools 和两个 middleware；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
 | `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
 | `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：question understanding、slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
-| `src/knowflow/evaluation/experiment.py` | 修正 agentic adapter：`answer` 合并 `answerable` 和非空 `unanswerable`，`sources` 仍来自 final slot memory sources，继续输出 `cache_hit_rate`；不新增 slot 诊断指标 |
+| `src/knowflow/evaluation/experiment.py` | 修正 agentic adapter：`answer` 合并 `answerable` 和非空 `unanswerable`，`sources` 来自系统自动注入的全量 `source_pool`，继续输出 `cache_hit_rate`；不新增 slot 诊断指标 |
 | `tests/unit/agentic_rag/test_models.py` | 覆盖 slot state、marker map 清空、final_memory_read、最小监控字段默认值 |
 | `tests/unit/agentic_rag/test_tools.py` | 覆盖 slot 规划、slot-only search、candidate_slots XML、slot batch write、read_slot_memory、write 拒绝路径 |
-| `tests/unit/agentic_rag/test_service.py` | 覆盖工具注册、early final 守卫、Knowledge Memory 沉淀保护、sources 只来自 slot memory |
+| `tests/unit/agentic_rag/test_service.py` | 覆盖工具注册、early final 守卫、Knowledge Memory 沉淀保护、sources 只来自系统维护的 `source_pool` |
 | `tests/unit/agentic_rag/test_prompts.py` | 覆盖 agentic system prompt 顶层结构、question understanding、few-shot、`exit_prompt`、XML 标签说明 |
 | `tests/unit/evaluation/` | 覆盖 agentic adapter 合并 answerable/unanswerable，且不要求后置指标字段 |
 | `tests/integration/test_agentic_rag.py` | 增加两条失败样本回归和 early final 回归 |
@@ -1041,7 +1045,7 @@ role_self_approval_constraint
 1. `upsert_answer_slots` 拒绝长度不一致、重复 slot_id、非法 slot_id。
 2. `search_knowledge_base` 拒绝不存在 slot_id。
 3. `search_knowledge_base` 返回扁平去重 XML，并在 chunk 中写入 `candidate_slots`。
-4. `write_slot_answers` 拒绝未知 slot、未知 marker、长度不一致、answered 无 marker。
+4. `write_slot_answers` 拒绝未知 slot、未知 marker 和长度不一致，允许 answered 不带 marker。
 5. `write_slot_answers` 成功后不返回完整草稿记忆，并清理 raw search ToolMessage。
 6. `read_slot_memory(status/full/final)` 返回不同粒度内容，并在 final 模式设置状态。
 7. marker 生成不跨轮冲突，清空 active marker map 后旧 marker 不可再写入。
@@ -1061,7 +1065,7 @@ role_self_approval_constraint
 21. `guard_invalid_tool_calls` 对已注册 tool 的 `invalid_tool_calls` 返回短错误 ToolMessage 和 `jump_to="model"`，未知 tool 不触发循环。
 22. Agentic system prompt 明确多任务、流程边界、审批确认、安全复核或审计记录问题必须规划 required coordination slot，且该规则不改变 tool contract。
 23. Agentic system prompt 明确 fact slot 原子性、coordination slot 不承载具体制度事实，以及 `candidate_slots` 只是召回来源提示。
-24. `write_slot_answers` docstring 明确允许跨 slot marker 引用，但 answer 必须由引用 marker 的 chunk 原文直接支持。
+24. `write_slot_answers` docstring 明确 marker 是可选调试线索，source_pool 由 search 自动沉淀，answer 必须由已召回 chunk 原文直接支持。
 25. Agentic system prompt 明确 `upsert_answer_slots` 前必须完成问题理解补全，展开指代、识别回答焦点主体，并保证每个显式任务实体被焦点锚定后的 required slot 覆盖。
 
 集成测试：

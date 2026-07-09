@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from knowflow.agentic_rag import models as agentic_models
 from knowflow.agentic_rag.models import (
     AnswerSlot,
     FinalAnswer,
@@ -156,6 +157,24 @@ class TestSlotStateFields:
         assert merged["unknown_marker"] == 5
         assert merged["invalid_args"] == 1
         assert merged["unknown_slot"] == 1
+
+    def test_source_pool_merge_deduplicates_by_content_preserving_order(self) -> None:
+        left = [
+            {"chunk_id": "doc_1", "content": "same content", "title": "A"},
+            {"chunk_id": "doc_2", "content": "old content", "title": "B"},
+        ]
+        right = [
+            {"chunk_id": "doc_3", "content": "same content", "title": "C"},
+            {"chunk_id": "doc_4", "content": "new content", "title": "D"},
+        ]
+
+        merged = agentic_models._merge_source_pool(left, right)
+
+        assert merged == [
+            {"chunk_id": "doc_1", "content": "same content", "title": "A"},
+            {"chunk_id": "doc_2", "content": "old content", "title": "B"},
+            {"chunk_id": "doc_4", "content": "new content", "title": "D"},
+        ]
 
 
 class TestFinalAnswer:

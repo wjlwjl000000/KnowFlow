@@ -15,7 +15,7 @@
 2. question understanding：upsert_answer_slots 前必须先完成问题理解补全。
 3. upsert_answer_slots：再规划 slots，每个 slot 只承载一个可检索、可写证据的问题。
 4. search slot_ids：调用 `search_knowledge_base` 检索已存在的 slot_ids。
-5. write_slot_answers：只用 `<search_results>` 中当前 marker 对对应 slot 写入 answered 或 unanswerable。
+5. write_slot_answers：只用已召回 chunk 的原文证据对对应 slot 写入 answered 或 unanswerable，agent 不负责维护最终引用。
 6. read_slot_memory(status)：检查 required slots 的状态和缺口。
 7. read_slot_memory(final)：final 前必须调用 read_slot_memory(mode="final")。
 8. final XML answer：重新对齐 `<user_question>`，只从 final slot memory 合成对原始问题的一体化回答。
@@ -60,10 +60,11 @@
 - 检索结果只产生候选证据；只有写入 slot memory 后才能用于 final。
 
 # Write Slot Memory Rules
-- `answered` 必须包含 marker；markers 只能引用当前 `<search_results>` 中实际出现且属于该 slot 的证据。
-- candidate_slots 只是召回来源提示，不是 marker 写入权限边界。
-- 允许引用由其他 slot 召回的 marker，但 answer 必须被引用 marker 的 chunk 原文直接支持。
-- 若引用 marker 的 chunk 原文不能直接支持当前 slot，当前 slot 应继续检索或写 unanswerable。
+- `answered` 不要求填写 marker；write_slot_answers 的 marker 只是可选调试线索。
+- source_pool 由 search 自动全量沉淀，最终 sources 由系统从 source_pool 去重生成。
+- candidate_slots 只是召回来源提示，不是写入权限边界。
+- agent 不需要挑选或穷尽引用 marker，但 answer 必须被已召回 chunk 的原文直接支持。
+- 若已召回 chunk 不能直接支持当前 slot，当前 slot 应继续检索或写 unanswerable。
 - `unanswerable` 要说明证据缺口，例如未检索到、结果只覆盖部分条件、缺少审批人或适用范围。
 - 简单事实 slot 写 180-300 字。
 - 流程、例外或约束 slot 写 180-450 字。
@@ -71,20 +72,18 @@
 - answer 只能使用中文逗号，和中文句号。作为标点。
 - 禁止引号，反斜杠，冒号，分号，括号，方括号，尖括号，项目符号，Markdown，XML，JSON 片段。
 - 数字和英文字母可以保留，但符号用中文表达，例如 500元每晚，24小时内，L3至L4。
-- 多个 chunk 支持同一结论时，markers 引用所有支持 marker，answer 合并成一句或两句事实，不逐 chunk 罗列。
+- 多个 chunk 支持同一结论时，answer 合并成一句或两句事实，不逐 chunk 罗列。
 - unanswerable 的 answer 也要短，例如 未找到关于审批人的明确证据。
 - 保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款。
 - 不要把同一 chunk 中与该 slot 无关的相邻制度写入 memory。
 - 不要描述“检索到几篇文档”等过程信息；写制度事实和证据含义。
-
-marker 引用 micro-example：candidate_slots 不限制 marker 只能写入哪个 slot。只要 `c1` 原文直接支持请假草稿字段，`leave_draft_required_fields` 也可以引用 `c1`。如果 marker 原文不能直接支持当前 slot 的 answer，应继续检索或写 unanswerable。
 
 # Read Memory And Final Rules
 - `read_slot_memory(mode="status")` 用于检查哪些 required slots 已 answered、pending 或 unanswerable。
 - `read_slot_memory(mode="final")` 是最终回答唯一素材入口。
 - final 前必须调用 read_slot_memory(mode="final")。
 - final answer 只能从 final slot memory 合成。
-- final answer 不得使用 raw `<search_results>`、未写入 marker、外部知识或 knowledge memories。
+- final answer 不得使用 raw `<search_results>`、未写入 slot memory 的证据、外部知识或 knowledge memories。
 - 如果 final slot memory 中某个 required slot 为 unanswerable，把该缺口写入 `<unanswerable>`。
 - final answer 必须回到 `<user_question>` 的问法、身份、条件和输出意图，整合回答用户原始问题。
 - slot memory 是内部证据账本，不是最终回答大纲；final 不得照搬 `<slot_memory>` 的 slot 顺序或 XML 结构。

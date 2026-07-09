@@ -51,7 +51,7 @@ class TestLoadStaticPrompt:
         assert "收到 `<exit_prompt>` 后" in prompt
         assert "不得再 search" in prompt
         assert "未完成 required slots 进入 `<unanswerable>`" in prompt
-        assert "`answered` 必须包含 marker" in prompt
+        assert "不要求填写 marker" in prompt
         assert "`unanswerable` 要说明证据缺口" in prompt
         assert "流程、例外或约束 slot 写 180-450 字" in prompt
         assert "保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款" in prompt
@@ -60,7 +60,8 @@ class TestLoadStaticPrompt:
         assert "answer 只能使用中文逗号，和中文句号。作为标点" in prompt
         assert "禁止引号，反斜杠，冒号，分号，括号，方括号，尖括号，项目符号，Markdown，XML，JSON 片段" in prompt
         assert "数字和英文字母可以保留，但符号用中文表达" in prompt
-        assert "多个 chunk 支持同一结论时，markers 引用所有支持 marker" in prompt
+        assert "source_pool 由 search 自动全量沉淀" in prompt
+        assert "agent 不需要挑选或穷尽引用 marker" in prompt
         assert "answer 合并成一句或两句事实，不逐 chunk 罗列" in prompt
         assert "必须创建一个 required coordination slot" in prompt
         assert "coordination_` 前缀" in prompt
@@ -72,8 +73,8 @@ class TestLoadStaticPrompt:
         assert "coordination slot 只询问统筹规则" in prompt
         assert "不得承载具体制度事实" in prompt
         assert "candidate_slots 只是召回来源提示" in prompt
-        assert "允许引用由其他 slot 召回的 marker" in prompt
-        assert "answer 必须被引用 marker 的 chunk 原文直接支持" in prompt
+        assert "marker 只是可选调试线索" in prompt
+        assert "answer 必须被已召回 chunk 的原文直接支持" in prompt
         assert "upsert_answer_slots 前必须先完成问题理解补全" in prompt
         assert "展开指代：这些任务、它、不同任务、分别、当前事项" in prompt
         assert "列出显式任务实体" in prompt
@@ -107,9 +108,9 @@ class TestLoadStaticPrompt:
         assert "示例四：" not in prompt
         assert "示例五：" not in prompt
         assert "示例六：" not in prompt
-        assert "marker 引用 micro-example" in prompt
-        assert "candidate_slots 不限制 marker 只能写入哪个 slot" in prompt
-        assert "只要 `c1` 原文直接支持请假草稿字段" in prompt
+        assert "marker 引用 micro-example" not in prompt
+        assert "candidate_slots 不限制 marker 只能写入哪个 slot" not in prompt
+        assert "只要 `c1` 原文直接支持请假草稿字段" not in prompt
         assert "`ai_onsite_device_fault_handling`" in prompt
         assert "`ai_temporary_customer_data_access_handling`" in prompt
         assert "`ai_leave_and_expense_draft_handling`" in prompt
@@ -271,8 +272,9 @@ class TestFormatSlotMemoryXML:
         assert 'mode="full"' in result
         assert "<question>Use &lt;policy&gt; &amp; approval?</question>" in result
         assert "<answer>Need manager &lt;approval&gt; &amp; receipt.</answer>" in result
-        assert "<marker>c0</marker>" in result
-        assert "<marker>c1</marker>" in result
+        assert "<markers>" not in result
+        assert "<marker>c0</marker>" not in result
+        assert "<marker>c1</marker>" not in result
 
     def test_final_mode_excludes_non_required_slots(self) -> None:
         result = format_slot_memory_xml(
