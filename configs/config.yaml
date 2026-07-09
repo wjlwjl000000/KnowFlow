@@ -6,7 +6,7 @@ knowledge_base:
   root: knowledge_base
   registry: documents.json
   documents_dir: documents
-  dataset: knowflow-v1.csv
+  dataset: agentic_rag_multihop_diagnosis_screened.csv
 parser:
   type: markdown
   chunk_size: 1024
