@@ -386,6 +386,42 @@ def add_dataset_metadata(df, source: str = "ragas_auto"):
     return enriched
 
 
+def theme_overlap_items_to_combinations(overlapped_items) -> list[list[str]]:
+    if isinstance(overlapped_items, dict):
+        raw_items = list(overlapped_items.keys())
+    elif isinstance(overlapped_items, list):
+        raw_items = overlapped_items
+    else:
+        return []
+
+    combinations: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
+    for item in raw_items:
+        if isinstance(item, str):
+            values = [item]
+        elif isinstance(item, (list, tuple)):
+            values = [value for value in item if isinstance(value, str)]
+        else:
+            continue
+
+        deduped = []
+        for value in values:
+            value = value.strip()
+            if value and value not in deduped:
+                deduped.append(value)
+
+        if not deduped:
+            continue
+
+        key = tuple(value.lower() for value in deduped)
+        if key in seen:
+            continue
+        seen.add(key)
+        combinations.append(deduped)
+
+    return combinations
+
+
 def prepare_v1_dataset(df):
     prepared = df.copy()
     for column in ("persona_name", "query_style", "query_length"):
@@ -487,6 +523,8 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
             MultiHopSpecificQuerySynthesizer,
             SingleHopSpecificQuerySynthesizer,
         )
+        from ragas.testset.synthesizers.base import QueryStyle
+        from ragas.testset.synthesizers.prompts import ThemesPersonasInput
     except ImportError as exc:
         raise RuntimeError("Missing dependency: ragas") from exc
 
@@ -499,6 +537,70 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
     @dataclass
     class ThemesSingleHopSynthesizer(SingleHopSpecificQuerySynthesizer):
         property_name: str = "themes"
+
+    class ThemePairMultiHopSpecificSynthesizer(MultiHopSpecificQuerySynthesizer):
+        async def _generate_scenarios(
+            self,
+            n: int,
+            knowledge_graph,
+            persona_list,
+            callbacks,
+        ):
+            import numpy as np
+
+            triplets = self.get_node_clusters(knowledge_graph)
+            if len(triplets) == 0:
+                raise ValueError(
+                    "No clusters found in the knowledge graph. Try changing the relationship condition."
+                )
+
+            num_sample_per_cluster = int(np.ceil(n / len(triplets)))
+            scenarios = []
+            for triplet in triplets:
+                if len(scenarios) >= n:
+                    break
+
+                node_a, node_b = triplet[0], triplet[-1]
+                overlapped_items = triplet[1].properties[self.relation_overlap_property]
+                combinations = theme_overlap_items_to_combinations(overlapped_items)
+                if not combinations:
+                    continue
+
+                themes = list(dict.fromkeys(theme for combo in combinations for theme in combo))
+                prompt_input = ThemesPersonasInput(themes=themes, personas=persona_list)
+                persona_concepts = await self.theme_persona_matching_prompt.generate(
+                    data=prompt_input,
+                    llm=self.llm,
+                    callbacks=callbacks,
+                )
+
+                base_scenarios = self.prepare_combinations(
+                    [node_a, node_b],
+                    combinations,
+                    personas=persona_list,
+                    persona_item_mapping=persona_concepts.mapping,
+                    property_name=self.property_name,
+                )
+                if not base_scenarios:
+                    continue
+
+                base_scenarios = self.sample_diverse_combinations(
+                    base_scenarios,
+                    num_sample_per_cluster,
+                )
+                scenarios.extend(base_scenarios)
+
+            return scenarios
+
+        def prepare_combinations(self, *args, **kwargs):
+            possible_combinations = super().prepare_combinations(*args, **kwargs)
+            constrained = []
+            for entry in possible_combinations:
+                if len(entry.get("nodes", [])) < 2:
+                    continue
+                entry["styles"] = [QueryStyle.PERFECT_GRAMMAR]
+                constrained.append(entry)
+            return constrained
 
     if query_mode == "mixed":
         # MultiHopAbstractQuerySynthesizer 依赖知识图谱中存在足够的间接关系簇（indirect clusters）。
@@ -513,7 +615,7 @@ def create_v1_query_distribution(llm, query_mode: str = "mixed"):
     elif query_mode == "multi-hop-specific":
         query_distribution = [
             (
-                MultiHopSpecificQuerySynthesizer(
+                ThemePairMultiHopSpecificSynthesizer(
                     llm=llm,
                     property_name="themes",
                     relation_type="themes_overlap",

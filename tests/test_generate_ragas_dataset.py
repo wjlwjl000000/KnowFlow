@@ -127,7 +127,13 @@ def test_create_multi_hop_distribution_uses_theme_overlap(monkeypatch):
     fake_synthesizers.SingleHopSpecificQuerySynthesizer = FakeSingleHop
     fake_synthesizers.MultiHopSpecificQuerySynthesizer = FakeMultiHop
     fake_synthesizers.MultiHopAbstractQuerySynthesizer = object
+    fake_base = types.ModuleType("ragas.testset.synthesizers.base")
+    fake_base.QueryStyle = types.SimpleNamespace(PERFECT_GRAMMAR="Perfect grammar")
+    fake_prompts = types.ModuleType("ragas.testset.synthesizers.prompts")
+    fake_prompts.ThemesPersonasInput = object
     monkeypatch.setitem(sys.modules, "ragas.testset.synthesizers", fake_synthesizers)
+    monkeypatch.setitem(sys.modules, "ragas.testset.synthesizers.base", fake_base)
+    monkeypatch.setitem(sys.modules, "ragas.testset.synthesizers.prompts", fake_prompts)
     monkeypatch.setattr(script, "adapt_query_distribution_prompts", lambda distribution, **_: distribution)
 
     distribution = script.create_v1_query_distribution("llm", query_mode="multi-hop-specific")
@@ -135,9 +141,24 @@ def test_create_multi_hop_distribution_uses_theme_overlap(monkeypatch):
     assert len(distribution) == 1
     synthesizer, weight = distribution[0]
     assert weight == 1.0
+    assert type(synthesizer).__name__ == "ThemePairMultiHopSpecificSynthesizer"
     assert synthesizer.kwargs["property_name"] == "themes"
     assert synthesizer.kwargs["relation_type"] == "themes_overlap"
     assert synthesizer.kwargs["relation_overlap_property"] == "overlapped_items"
+
+
+def test_theme_overlap_items_to_combinations_preserves_fuzzy_pairs():
+    combinations = script.theme_overlap_items_to_combinations([
+        ("直属主管审批", "直属主管"),
+        ("知识库", "知识库管理"),
+        ("Risk level", "Risk level"),
+    ])
+
+    assert combinations == [
+        ["直属主管审批", "直属主管"],
+        ["知识库", "知识库管理"],
+        ["Risk level"],
+    ]
 
 
 def test_relationship_builders_include_theme_overlap():

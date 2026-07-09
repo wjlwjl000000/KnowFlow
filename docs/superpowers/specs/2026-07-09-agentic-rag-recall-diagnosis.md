@@ -90,6 +90,14 @@ builds scenarios from `themes_overlap` relationships rather than default
 where business themes such as reimbursement, data export, approval, IT ticket,
 and AI tool boundaries are more reliable than named entities.
 
+Use the KnowFlow pair-aware wrapper for theme overlap multi-hop generation.
+Ragas' native multi-hop specific synthesizer turns fuzzy overlap pairs into
+single themes, which can make the scenario keep only one node and emit only a
+`<1-hop>` context. The wrapper preserves fuzzy pairs such as `直属主管审批` and
+`直属主管` as a two-theme combination and drops scenarios that still have fewer
+than two nodes. For candidate generation, constrain query style to perfect
+grammar so typo/noisy-query styles do not pollute the manual review pool.
+
 The generator should pass the `TestsetGenerator.from_langchain` Ragas wrapper
 LLM into Ragas transforms, rather than the raw LangChain chat model. The wrapper
 uses Ragas' output parser, which can extract JSON from markdown fenced model
