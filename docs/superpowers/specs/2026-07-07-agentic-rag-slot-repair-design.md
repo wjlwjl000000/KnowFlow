@@ -118,7 +118,8 @@ Owner: KnowFlow
 需要修正：
 
 - marker 应使用单调递增 `next_marker_index` 或等价机制，不能用已有 query/slot 数量推导。
-- `marker_to_chunk_id` 清空必须真的清空当前 active evidence map，不能被 reducer 保留旧 marker。
+- 连续 search 且尚未 write 时，`marker_to_chunk_id` 必须累积 active evidence map，不能用后一次 search 覆盖前一次 search 的 marker。
+- write 成功后，`marker_to_chunk_id` 清空必须真的清空当前 active evidence map，不能被 reducer 保留旧 marker。
 
 ### 4.4 沿用 batch write 思路
 
@@ -331,9 +332,12 @@ def search_knowledge_base(
 等于用户原问题或忠实改写后的完整问题。它仍然通过 `search_knowledge_base(slot_ids)`
 检索，不是额外通道。
 
-marker 校验只保证引用的 marker 来自当前检索结果，不再按 `candidate_slots` 限制目标 `slot_id`：
+marker 校验只保证引用的 marker 来自当前 active evidence map，不再按 `candidate_slots` 限制目标 `slot_id`：
 
 - marker 存在于当前 `marker_to_chunk_id`。
+- 当前 `marker_to_chunk_id` 包含本次 write 前连续多轮 search 累积的 marker。
+- 每轮 search 只新增 marker，并使用 `next_marker_index` 单调递增编号，不能从 `c0` 重新覆盖旧 marker。
+- write 成功后清空 `marker_to_chunk_id`，后续 search 从新的 `next_marker_index` 继续编号。
 - marker 的 chunk 原文必须直接支持当前 slot 的 answer，该语义约束由 prompt 和模型判断承担。
 
 内部 marker map 扩展为：

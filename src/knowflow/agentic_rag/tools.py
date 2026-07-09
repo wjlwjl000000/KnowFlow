@@ -139,10 +139,12 @@ def make_write_slot_answers():
                 "24小时内", "L3至L4". When multiple chunks support the same
                 conclusion, cite all supporting markers and merge the answer
                 into one or two factual sentences instead of listing chunks.
-            markers: Per-slot evidence markers from the latest search results.
+            markers: Per-slot evidence markers from active search results.
                 candidate_slots are retrieval hints, not write-permission
                 boundaries. You may cite a marker returned for another slot
                 when the chunk text directly supports this slot's answer.
+                Consecutive searches before this write keep their markers
+                active; a successful write clears the active marker map.
             runtime: Injected by LangGraph/ToolRuntime. The agent/tool caller
                 must not supply this argument.
         """
@@ -390,6 +392,7 @@ def make_search_knowledge_base(
         remaining = int(state.get("remaining_searches", 0))
         new_remaining = max(0, remaining - 1)
         start_offset = int(state.get("next_marker_index", 0))
+        active_marker_map = dict(state.get("marker_to_chunk_id", {}) or {})
 
         if remaining <= 0:
             content = _append_exit_prompt_if_exhausted(
@@ -402,7 +405,7 @@ def make_search_knowledge_base(
             )
             return Command(update={
                 "remaining_searches": 0,
-                "marker_to_chunk_id": {},
+                "marker_to_chunk_id": active_marker_map,
                 "next_marker_index": start_offset,
                 "messages": _tool_message(content, runtime),
             })
@@ -428,7 +431,7 @@ def make_search_knowledge_base(
             )
             return Command(update={
                 "remaining_searches": new_remaining,
-                "marker_to_chunk_id": marker_map,
+                "marker_to_chunk_id": active_marker_map,
                 "next_marker_index": start_offset,
                 "messages": _tool_message(
                     _append_exit_prompt_if_exhausted(xml, new_remaining),
@@ -450,7 +453,7 @@ def make_search_knowledge_base(
         except Exception as e:
             return Command(update={
                 "remaining_searches": new_remaining,
-                "marker_to_chunk_id": {},
+                "marker_to_chunk_id": active_marker_map,
                 "next_marker_index": start_offset,
                 "messages": _tool_message(
                     _append_exit_prompt_if_exhausted(
@@ -473,10 +476,11 @@ def make_search_knowledge_base(
             marker_map=marker_map,
             start_offset=start_offset,
         )
+        active_marker_map.update(marker_map)
 
         return Command(update={
             "remaining_searches": new_remaining,
-            "marker_to_chunk_id": marker_map,
+            "marker_to_chunk_id": active_marker_map,
             "next_marker_index": start_offset + len(marker_map),
             "messages": _tool_message(
                 _append_exit_prompt_if_exhausted(xml, new_remaining),

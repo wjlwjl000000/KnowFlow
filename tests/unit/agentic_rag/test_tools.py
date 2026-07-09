@@ -329,6 +329,40 @@ class TestSearchKnowledgeBase:
         result = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
         assert result.update["remaining_searches"] == 1
 
+    def test_repeated_searches_use_monotonic_markers(self) -> None:
+        retrieval_service = MagicMock()
+        retrieval_service.retrieve_async = AsyncMock(
+            side_effect=[
+                [_make_candidate_node("a1b2c3d4", "first evidence", 0.9)],
+                [_make_candidate_node("e5f6a7b8", "second evidence", 0.8)],
+            ]
+        )
+        search_fn = make_search_knowledge_base(
+            retrieval_service=retrieval_service,
+            dedup_llm=MagicMock(),
+            retriever_config=MagicMock(),
+        )
+        state: dict = {
+            "answer_slots": {"slot_one": _slot("slot_one")},
+            "source_pool": [],
+            "marker_to_chunk_id": {},
+            "remaining_searches": 3,
+            "next_marker_index": 0,
+        }
+        runtime = _make_fake_runtime(state)
+
+        first = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+        state.update({k: v for k, v in first.update.items() if k != "messages"})
+
+        second = asyncio.run(search_fn(slot_ids=["slot_one"], runtime=runtime))
+
+        assert 'marker="c0"' in first.update["messages"][0].content
+        assert 'marker="c1"' in second.update["messages"][0].content
+        assert 'marker="c0"' not in second.update["messages"][0].content
+        assert second.update["marker_to_chunk_id"]["c0"]["chunk_id"] == "a1b2c3d4"
+        assert second.update["marker_to_chunk_id"]["c1"]["chunk_id"] == "e5f6a7b8"
+        assert second.update["next_marker_index"] == 2
+
     def test_retrieval_zero_results(self) -> None:
         retrieval_service = MagicMock()
         retrieval_service.retrieve_async = AsyncMock(return_value=[])
