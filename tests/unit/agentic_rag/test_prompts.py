@@ -77,7 +77,10 @@ class TestLoadStaticPrompt:
         assert "upsert_answer_slots 前必须先完成问题理解补全" in prompt
         assert "展开指代：这些任务、它、不同任务、分别、当前事项" in prompt
         assert "列出显式任务实体" in prompt
-        assert "每个显式任务至少对应一个 required fact slot" in prompt
+        assert "先识别回答焦点主体" in prompt
+        assert "判断用户问的是任务本身的制度要求，还是某个主体处理这些任务时的要求" in prompt
+        assert "每个显式任务必须被回答焦点锚定后的 required slot 覆盖" in prompt
+        assert "不要把主体处理要求改写成任务执行者自行执行该任务的制度问题" in prompt
         assert "完整理解只用于规划 slot，不作为原问题检索" in prompt
         assert "slot_question 必须保留动作、对象、身份和场景" in prompt
 
@@ -96,27 +99,23 @@ class TestLoadStaticPrompt:
     def test_few_shot_covers_focused_failure_modes(self) -> None:
         prompt = load_static_prompt()
 
-        assert "示例三：slot 原子性" in prompt
-        assert "`leave_draft_required_fields`" in prompt
-        assert "`production_write_permission_approval`" in prompt
-        assert "不要把请假字段、权限审批和 AI助手提交边界写进同一个 fact slot" in prompt
+        assert "示例三：AI助手处理多任务请求" in prompt
+        assert "回答焦点是 AI助手处理这些不同任务时应分别遵循什么要求" in prompt
+        assert "不要规划：" in prompt
+        assert "用户问的是 AI助手处理这些任务的要求，不是员工自行执行现场故障处理的完整制度流程" in prompt
 
-        assert "示例四：coordination slot 边界" in prompt
-        assert "`coordination_draft_submission_boundary`" in prompt
-        assert "coordination slot 只写多任务拆分、用户确认、AI助手边界和高风险事项处理顺序" in prompt
-
-        assert "示例五：跨 slot marker 引用" in prompt
+        assert "示例四：" not in prompt
+        assert "示例五：" not in prompt
+        assert "示例六：" not in prompt
+        assert "marker 引用 micro-example" in prompt
         assert "candidate_slots 不限制 marker 只能写入哪个 slot" in prompt
         assert "只要 `c1` 原文直接支持请假草稿字段" in prompt
-
-        assert "示例六：多任务完整性补全" in prompt
-        assert "`onsite_device_fault_process`" in prompt
-        assert "`temporary_customer_data_access_requirements`" in prompt
-        assert "`leave_day_draft_required_fields`" in prompt
-        assert "`travel_expense_draft_requirements`" in prompt
+        assert "`ai_onsite_device_fault_handling`" in prompt
+        assert "`ai_temporary_customer_data_access_handling`" in prompt
+        assert "`ai_leave_and_expense_draft_handling`" in prompt
         assert "`ai_audit_recording`" in prompt
         assert "`coordination_field_engineer_multitask`" in prompt
-        assert "不得遗漏客户现场处理设备故障" in prompt
+        assert "不要把 AI助手处理要求拆成现场工程师自行处理设备故障的制度问题" in prompt
 
     def test_final_rules_require_evaluation_friendly_answer_style(self) -> None:
         prompt = load_static_prompt()

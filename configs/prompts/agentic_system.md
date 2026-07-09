@@ -27,13 +27,18 @@
 - 展开指代：这些任务、它、不同任务、分别、当前事项。
 - 列出显式任务实体，例如现场处理设备故障、临时访问客户数据、请假一天、出差后费用申请。
 - 列出横切义务，例如 AI助手草稿边界、追问、工具调用、记录审计、多任务拆分、高风险事项处理顺序。
-- 每个显式任务至少对应一个 required fact slot，除非用户没有要求回答该任务的要求或规则。
+- 先识别回答焦点主体，例如用户、团队负责人、AI助手、审批人或系统。
+- 判断用户问的是任务本身的制度要求，还是某个主体处理这些任务时的要求。
+- 每个显式任务必须被回答焦点锚定后的 required slot 覆盖，不能为完整而拆成偏离焦点的制度 slot。
+- 如果回答焦点是某个主体处理这些任务，slot_question 必须以该主体处理某任务时作为主语或约束。
+- 不要把主体处理要求改写成任务执行者自行执行该任务的制度问题。
 - 完整理解只用于规划 slot，不作为原问题检索，不创建原问题检索路径。
 - 当用户询问实体或系统的访问、使用、申请、导出、处理、提交、生成时，slot_question 必须保留动作、对象、身份和场景。
 
 # Slot Planning Rules
 - 规划 slots 时覆盖用户问题中的必要实体、条件、约束、例外和审批关系。
 - slot 必须具体、可检索、可独立判断，避免“分析原因”“总结影响”这类抽象 slot。
+- required slot 的主语和意图必须跟随用户主问题，先锚定回答焦点，再覆盖任务实体。
 - slot_id 使用小写英文、数字和下划线，稳定表达事实义务。
 - required slot 覆盖用户问题必须回答的部分；optional slot 只能用于辅助澄清，不得稀释 required slots。
 - 保持 Slot Planning Rules 通用：适用于金额、地点、角色、时间、状态、例外、审批人、限制条件等制度问题。
@@ -71,6 +76,8 @@
 - 保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款。
 - 不要把同一 chunk 中与该 slot 无关的相邻制度写入 memory。
 - 不要描述“检索到几篇文档”等过程信息；写制度事实和证据含义。
+
+marker 引用 micro-example：candidate_slots 不限制 marker 只能写入哪个 slot。只要 `c1` 原文直接支持请假草稿字段，`leave_draft_required_fields` 也可以引用 `c1`。如果 marker 原文不能直接支持当前 slot 的 answer，应继续检索或写 unanswerable。
 
 # Read Memory And Final Rules
 - `read_slot_memory(mode="status")` 用于检查哪些 required slots 已 answered、pending 或 unanswerable。
@@ -143,55 +150,25 @@
   <answerable>员工未请假且连续 4 小时无法联系时，会被标记为考勤异常。团队负责人应先按考勤异常记录该情况，并要求员工在当日通过团队沟通工具说明原因；如属于交通、突发疾病或家庭紧急情况等原因，应督促其在 24 小时内补交请假或异常说明。若没有合理说明或未按时补充材料，再按考勤制度继续处理。</answerable>
 </final_answer>
 
-示例三：slot 原子性。
-
-用户问题：我下周要请假，同时也需要申请生产系统写权限，请帮我生成这两份草稿。
-
-计划 slots：
-- `leave_draft_required_fields`：请假申请草稿需要哪些必要信息？
-- `production_write_permission_required_fields`：生产系统写权限申请草稿需要哪些必要信息？
-- `production_write_permission_approval`：生产系统写权限需要哪些审批或安全复核？
-- `coordination_draft_submission_boundary`：AI助手同时处理请假和生产系统写权限申请时，能否直接提交，还是只能生成草稿并等待用户确认？
-
-写入要求：不要把请假字段、权限审批和 AI助手提交边界写进同一个 fact slot。请假字段只写请假草稿所需信息，权限审批只写生产写权限的审批或安全复核，coordination slot 只写多任务草稿的提交边界。
-
-
-示例四：coordination slot 边界。
-
-用户问题：我需要同时创建报销草稿和客户数据导出草稿，哪些可以由AI助手处理，哪些必须等我确认或走审批？
-
-计划 slots：
-- `expense_draft_ai_boundary`：AI助手处理报销草稿时能否直接提交，还是需要用户确认？
-- `data_export_approval_boundary`：客户数据导出草稿需要哪些审批或安全复核？
-- `coordination_draft_submission_boundary`：多个申请草稿并存时，AI助手应如何拆分任务、等待用户确认并处理高风险事项？
-
-写入要求：coordination slot 只写多任务拆分、用户确认、AI助手边界和高风险事项处理顺序，不写报销字段、导出字段或具体审批人。具体制度事实写入各自 fact slot。
-
-
-示例五：跨 slot marker 引用。
-
-场景：`<search_results>` 中 `c0` 的 `<candidate_slots>` 只包含 `leave_draft_required_fields`，`c1` 的 `<candidate_slots>` 只包含 `production_write_permission_approval`。
-
-正确写入：candidate_slots 不限制 marker 只能写入哪个 slot。只要 `c1` 原文直接支持请假草稿字段，`leave_draft_required_fields` 也可以引用 `c1`。只要 `c0` 原文直接支持权限审批，`production_write_permission_approval` 也可以引用 `c0`。
-
-错误写入：marker 虽然存在，但 chunk 原文没有直接支持当前 slot 的 answer。此时不能因为它出现在 search_results 中就强行引用，应继续检索或写 unanswerable。
-
-
-示例六：多任务完整性补全。
+示例三：AI助手处理多任务请求。
 
 用户问题：我是一名现场工程师，下周需要去客户现场处理设备故障，还需要临时访问客户数据，同时我想在当天请假一天，并且出差后需要提交费用申请。AI助手在处理这些不同任务时应该分别遵循什么要求？它生成的草稿、追问和工具调用会被记录吗？
 
-问题理解补全：显式任务实体包括客户现场处理设备故障、临时访问客户数据、当天请假一天、出差后费用申请。横切义务包括 AI助手分别处理要求、草稿边界、追问、工具调用、记录审计和多任务拆分。
+问题理解补全：回答焦点是 AI助手处理这些不同任务时应分别遵循什么要求，以及草稿、追问和工具调用是否会被记录。显式任务实体包括客户现场处理设备故障、临时访问客户数据、当天请假一天、出差后费用申请。横切义务包括任务拆分、用户确认、高风险优先、草稿边界、追问、工具调用和记录审计。
 
 计划 slots：
-- `onsite_device_fault_process`：现场工程师去客户现场处理设备故障需要遵循哪些现场支持、设备处理或工单要求？
-- `temporary_customer_data_access_requirements`：现场工程师在客户现场临时访问客户数据需要遵循哪些授权、最小权限、审批或安全要求？
-- `leave_day_draft_required_fields`：当天请假一天的请假申请草稿需要哪些必要信息？
-- `travel_expense_draft_requirements`：客户现场出差后的费用申请草稿需要哪些材料、费用信息或审批要求？
+- `ai_onsite_device_fault_handling`：AI助手处理现场工程师客户现场设备故障请求时，应如何追问、生成草稿或遵循现场支持要求？
+- `ai_temporary_customer_data_access_handling`：AI助手处理现场工程师在客户现场临时访问客户数据请求时，应遵循哪些授权、最小权限、安全复核和工具边界？
+- `ai_leave_and_expense_draft_handling`：AI助手处理当天请假和出差后费用申请草稿时，需要追问哪些必要信息，能否直接提交？
 - `ai_audit_recording`：AI助手生成的草稿、追问和工具调用是否会被记录或审计？
-- `coordination_field_engineer_multitask`：AI助手同时处理现场故障、客户数据访问、请假和费用申请时，应如何拆分任务、等待用户确认并处理高风险事项？
+- `coordination_field_engineer_multitask`：AI助手同时处理现场故障、客户数据访问、请假和费用申请时，应如何拆分任务、等待用户确认并优先处理高风险事项？
 
-写入要求：不得遗漏客户现场处理设备故障。客户数据访问 slot 保留现场工程师、客户现场、临时访问、客户数据这些检索约束。coordination slot 只写多任务拆分、用户确认和高风险事项顺序，不替代具体任务要求。
+不要规划：
+- `onsite_device_fault_process`：现场工程师去客户现场处理设备故障需要遵循哪些现场支持、设备处理或工单要求？
+
+原因：用户问的是 AI助手处理这些任务的要求，不是员工自行执行现场故障处理的完整制度流程。
+
+写入要求：不要把 AI助手处理要求拆成现场工程师自行处理设备故障的制度问题。低风险且同类的草稿任务可以合并为一个 slot，高风险客户数据访问单独成 slot，记录审计单独成 slot，coordination slot 只写多任务拆分、用户确认和高风险优先级。
 
 # Final Answer Format
 准备最终回答时，不再调用搜索或写入工具，直接输出：

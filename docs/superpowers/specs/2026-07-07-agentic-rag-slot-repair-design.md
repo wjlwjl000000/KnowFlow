@@ -526,7 +526,7 @@ markers = ["c4", "c5"]
 - `Role`：说明 agent 是企业知识库证据研究助手，不是操作执行者。
 - `Hard Boundaries`：只能基于写入 slot memory 的证据回答；不得使用 raw search result 中未写入的信息生成 final。
 - `Workflow State Machine`：强制 tool 顺序，说明正常终止和 `exit_prompt` 终止。
-- `Question Understanding Rules`：在 slot planning 前补全用户问题中的指代、显式任务实体和横切回答义务。
+- `Question Understanding Rules`：在 slot planning 前补全用户问题中的指代、回答焦点主体、显式任务实体和横切回答义务。
 - `Slot Planning Rules`：定义 required/optional slot，说明如何从完整问题理解中裁剪出可检索 slot。
 - `Search Rules`：只检索 required pending slots；检索入口只有 slot。
 - `Write Slot Memory Rules`：定义 slot memory card 的信息密度、引用 marker、无法回答写法。
@@ -575,17 +575,21 @@ Prompt 中必须明确以下状态机：
 Prompt 应要求 agent 在 `upsert_answer_slots` 前先完成内部问题理解补全。这个步骤不创建 tool 参数，
 也不作为检索入口，只用于降低复杂问题中 slot 遗漏的概率。
 
-问题理解补全必须做四件事：
+问题理解补全必须做五件事：
 
 - 展开指代：识别并补全“这些任务”“它”“不同任务”“分别”“当前事项”等指代对象。
 - 列出显式任务实体：用户已经说出的业务动作、系统、对象和场景都必须进入内部清单，例如现场处理设备故障、
   临时访问客户数据、当天请假一天、出差后费用申请。
 - 列出横切回答义务：例如 AI 助手草稿边界、追问要求、工具调用边界、记录审计、多任务拆分、高风险事项处理顺序。
 - 标记答案限定条件：角色、地点、时间、系统、数据类型、金额、审批关系、是否本人申请等会改变答案的条件。
+- 识别回答焦点主体：例如用户、团队负责人、AI 助手、审批人或系统，并判断用户问的是任务本身的制度要求，
+  还是某个主体处理这些任务时的要求。
 
 从问题理解补全到 slot planning 时遵循：
 
-- 每个用户要求说明“要求、规则、流程、能否、如何处理”的显式任务实体，至少对应一个 required fact slot。
+- 每个用户要求说明“要求、规则、流程、能否、如何处理”的显式任务实体，必须被回答焦点锚定后的 required slot 覆盖。
+- 如果回答焦点是某个主体处理这些任务，slot question 必须以该主体处理某任务时作为主语或约束。
+- 不得把主体处理要求改写成任务执行者自行执行该任务的制度问题。
 - 当用户询问实体或系统的访问、使用、申请、导出、处理、提交、生成时，slot question 必须保留动作、对象、身份和场景。
 - 横切回答义务进入 coordination slot；coordination slot 不能替代具体任务的 fact slot。
 - 完整理解只用于规划 slot，不创建原问题检索路径，也不恢复“原问题检索”。
@@ -646,24 +650,22 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 - `unanswerable` 的 answer 也要短，例如 `未找到关于审批人的明确证据。`
 - 必须保留数字、时间、适用条件、审批人、例外条件和限制项。
 - 必须删除检索过程、相邻但无关流程、无 marker 支撑的推测。
+- marker 引用只需要 micro-example：`candidate_slots` 不限制 marker 只能写入哪个 slot；
+  只要 marker 原文直接支持当前 slot 的 answer，就可以引用，否则继续检索或写 `unanswerable`。
 
 #### 5.7.7 Few-shot Examples
 
 Agentic system prompt 应采用 few-shot 范式稳定拆分。规则说明仍保留，但核心行为通过
-3-6 个项目内示例固化。
+3 个完整项目内示例固化；写入细节用 micro-example，不再占用完整 few-shot。
 
 few-shot 示例必须覆盖：
 
 - 多约束制度问答：地点、职级、本人审批、金额或天数等约束同时出现。
 - 召回正确但容易扩展到邻近流程的问题：例如“连续 4 小时无法联系”只回答考勤异常相关槽位。
-- slot 原子性问题：例如“请假和生产系统写权限两份草稿”应拆成请假字段、权限字段、权限审批
-  和 coordination slot，不得把字段、审批和 AI 助手提交边界写进同一个 fact slot。
-- coordination slot 边界问题：示例应只演示多任务拆分、用户确认、AI 助手边界和高风险事项处理顺序，
-  不让 coordination slot 承载具体制度事实。
-- 跨 slot marker 引用问题：示例应演示 `candidate_slots` 不限制 marker 只能写入哪个 slot，
-  但引用 marker 的 chunk 原文必须直接支持当前 slot 的 answer。
-- 多任务完整性补全问题：示例应演示先列出显式任务实体和横切义务，再裁剪成 fact slots 与 coordination slot，
-  避免遗漏被“这些任务”“分别”等指代压缩的任务。
+- 回答焦点锚定问题：示例应演示先识别回答焦点主体，再让 slot question 的主语和意图跟随该焦点；
+  避免把“某个主体处理任务的要求”误拆成“任务执行者自行执行任务的制度流程”。
+- 多任务问题：示例应演示显式任务实体必须被覆盖，但低风险同类草稿可以合并，高风险事项和记录审计应单独成 slot，
+  coordination slot 只承载多任务拆分、用户确认和高风险优先级。
 - 工具调用顺序：`upsert_answer_slots` → `search_knowledge_base` → `write_slot_answers` → `read_slot_memory(status/final)` → final。
 - 禁止提前 final：required slot 未完成时继续检索或标注 unanswerable。
 - 禁止把相邻政策写入无对应 slot 的 final answer。
@@ -695,20 +697,23 @@ few-shot 示例必须覆盖：
 ```
 
 ```markdown
-示例：现场工程师多任务请求
+示例：AI 助手处理多任务请求
 用户问题：我是一名现场工程师，下周需要去客户现场处理设备故障，还需要临时访问客户数据，同时我想在当天请假一天，并且出差后需要提交费用申请。AI助手在处理这些不同任务时应该分别遵循什么要求？它生成的草稿、追问和工具调用会被记录吗？
 问题理解补全：
+- 回答焦点：AI 助手处理这些不同任务时应分别遵循什么要求，以及草稿、追问和工具调用是否会被记录。
 - 显式任务实体：客户现场处理设备故障、临时访问客户数据、当天请假一天、出差后费用申请。
-- 横切义务：AI 助手分别处理要求、草稿边界、追问、工具调用、记录审计、多任务拆分。
+- 横切义务：任务拆分、用户确认、高风险优先、草稿边界、追问、工具调用和记录审计。
 应规划 slots：
-- onsite_device_fault_process: 现场工程师去客户现场处理设备故障需要遵循哪些现场支持、设备处理或工单要求？
-- temporary_customer_data_access_requirements: 现场工程师在客户现场临时访问客户数据需要遵循哪些授权、最小权限、审批或安全要求？
-- leave_day_draft_required_fields: 当天请假一天的请假申请草稿需要哪些必要信息？
-- travel_expense_draft_requirements: 客户现场出差后的费用申请草稿需要哪些材料、费用信息或审批要求？
+- ai_onsite_device_fault_handling: AI助手处理现场工程师客户现场设备故障请求时，应如何追问、生成草稿或遵循现场支持要求？
+- ai_temporary_customer_data_access_handling: AI助手处理现场工程师在客户现场临时访问客户数据请求时，应遵循哪些授权、最小权限、安全复核和工具边界？
+- ai_leave_and_expense_draft_handling: AI助手处理当天请假和出差后费用申请草稿时，需要追问哪些必要信息，能否直接提交？
 - ai_audit_recording: AI助手生成的草稿、追问和工具调用是否会被记录或审计？
-- coordination_field_engineer_multitask: AI助手同时处理现场故障、客户数据访问、请假和费用申请时，应如何拆分任务、等待用户确认并处理高风险事项？
+- coordination_field_engineer_multitask: AI助手同时处理现场故障、客户数据访问、请假和费用申请时，应如何拆分任务、等待用户确认并优先处理高风险事项？
 不要遗漏：
-- onsite_device_fault_process。用户用“这些不同任务”压缩了现场处理设备故障，但该任务仍然是显式任务实体。
+- 客户现场处理设备故障。用户用“这些不同任务”压缩了该任务，但它仍必须被 AI 助手处理视角覆盖。
+不要规划：
+- onsite_device_fault_process: 现场工程师去客户现场处理设备故障需要遵循哪些现场支持、设备处理或工单要求？
+原因：用户问的是 AI 助手处理这些任务的要求，不是员工自行执行现场故障处理的完整制度流程。
 ```
 
 ### 5.9 Agentic system prompt XML 标签说明
@@ -1042,7 +1047,7 @@ role_self_approval_constraint
 11. `candidate_slots` 使用 `<slot id="..." question="..." />` 属性式格式，不使用嵌套 `<slot_question>` 子标签。
 12. `configs/prompts/agentic_system.md` 明确定义 `<search_results>`、`<candidate_slots>`、`<slot_memory>` 的语义。
 13. Agentic system prompt 包含指定顶层结构：Role、Hard Boundaries、Workflow State Machine、Question Understanding Rules、Slot Planning Rules、Search Rules、Write Slot Memory Rules、Read Memory And Final Rules、XML Tags、Few-shot Examples、Final Answer Format。
-14. Agentic system prompt few-shot 覆盖多约束拆槽位、相邻政策排除、问题理解补全和 required slot 未完成不得 final。
+14. Agentic system prompt 使用 3 个完整 few-shot 覆盖多约束拆槽位、相邻政策排除、回答焦点锚定和 required slot 未完成不得 final，写入细节使用 micro-example。
 15. Agentic system prompt 明确 simple fact slot 写入尺度为 180-300 字。
 16. Agentic system prompt 明确 `exit_prompt` 终止规则：禁止继续 search，只能基于 final slot memory 回答。
 17. 文档明确检索入口只有 slot；无法拆解的问题必须建成一个 required slot。
@@ -1053,7 +1058,7 @@ role_self_approval_constraint
 22. Agentic system prompt 明确多任务、流程边界、审批确认、安全复核或审计记录问题必须规划 required coordination slot，且该规则不改变 tool contract。
 23. Agentic system prompt 明确 fact slot 原子性、coordination slot 不承载具体制度事实，以及 `candidate_slots` 只是召回来源提示。
 24. `write_slot_answers` docstring 明确允许跨 slot marker 引用，但 answer 必须由引用 marker 的 chunk 原文直接支持。
-25. Agentic system prompt 明确 `upsert_answer_slots` 前必须完成问题理解补全，展开指代并保证每个显式任务实体至少进入一个 required fact slot。
+25. Agentic system prompt 明确 `upsert_answer_slots` 前必须完成问题理解补全，展开指代、识别回答焦点主体，并保证每个显式任务实体被焦点锚定后的 required slot 覆盖。
 
 集成测试：
 
