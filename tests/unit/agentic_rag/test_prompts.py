@@ -55,10 +55,9 @@ class TestLoadStaticPrompt:
         assert "`unanswerable` 要说明证据缺口" in prompt
         assert "流程、例外或约束 slot 写 180-450 字" in prompt
         assert "保留数字、时间、地点、角色等级、适用范围、审批人、例外条件、金额上限、限制条款" in prompt
-        assert "制度术语必须贴近证据原词" in prompt
-        assert "不得把复核改写成审批或共同确认" in prompt
-        assert "不得把生成草稿改写成提交或授权" in prompt
-        assert "不得补入证据中没有出现的直属主管、部门负责人、系统 owner、安全负责人或财务负责人" in prompt
+        assert "制度动作、责任主体、权限边界、适用条件和强制程度必须按证据原文保真" in prompt
+        assert "不得为了语义通顺把一种制度动作改写成另一种制度动作" in prompt
+        assert "不得语义升级、降级、扩展、泛化或补入证据中没有出现的责任主体、审批链、限制条件和执行动作" in prompt
         assert "保持 Slot Planning Rules 通用" in prompt
         assert "不要扩展到突然离职、交接、权限回收、IT 账号处理" in prompt
         assert "answer 只能使用中文逗号，和中文句号。作为标点" in prompt
