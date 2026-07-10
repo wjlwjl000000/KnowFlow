@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 
 import pytest
 
@@ -68,6 +68,17 @@ class TestLoadStaticPrompt:
         assert "coordination slot 不是原问题检索" in prompt
         assert "简单单跳事实问题不要创建 coordination slot" in prompt
         assert "coordination slot 写 180-450 字" in prompt
+        assert "governance slot 写 180-450 字" in prompt
+        assert "只保留上位集合体的使用规范、操作边界、确认审批、安全复核和审计记录" in prompt
+        assert "上层集合体作为回答主体或执行主体" in prompt
+        assert "必须创建一个 required governance slot" in prompt
+        assert "governance_` 前缀" in prompt
+        assert "上层集合体 + 动作类别 + 边界维度" in prompt
+        assert "不得塞入过细的人物、时间、地点、表单字段或单次场景" in prompt
+        assert "最多保留 3-5 个边界维度" in prompt
+        assert "不要仅因为问题涉及普通流程、标准、报销、请假或权限领域就创建 governance slot" in prompt
+        assert "AI助手使用规范对申请类事项的直接提交、草稿生成、用户确认和审批绕过有什么限制" in prompt
+        assert "请假申请需要填写哪些必要信息" in prompt
         assert "每个 fact slot 只能询问一个事实义务" in prompt
         assert "不要把流程步骤、必填信息、审批关系、AI助手边界或例外条件合并到同一个 fact slot" in prompt
         assert "coordination slot 只询问统筹规则" in prompt

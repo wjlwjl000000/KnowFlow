@@ -1,4 +1,4 @@
-# Agentic RAG 槽位驱动修复设计
+﻿# Agentic RAG 槽位驱动修复设计
 
 Status: Proposed
 Last Updated: 2026-07-07
@@ -614,11 +614,21 @@ Prompt 应要求 agent 先识别用户问题中的“回答义务”和“答案
 - 相邻主题：只是语义相关、但用户没有问且不会改变答案的内容，不得规划成 required slot。
 - 原子性规则：每个 fact slot 只能询问一个事实义务，不得把流程步骤、必填信息、审批关系、
   AI 助手边界或例外条件合并到同一个 fact slot。
+- 上位约束规则：当上层集合体作为回答主体或执行主体，并且用户询问边界型动作时，即使用户没有显式提到规范，prompt 必须要求 agent 创建一个 required governance slot。
+- 上层集合体包括 AI 助手、系统、平台、工具、知识库、自动化流程、数据导出、权限申请、费用申请、客户现场支持等聚合多个能力或规则的对象。
+- 边界型动作包括能否直接执行、提交、审批、导出、授权、访问、调用工具、生成草稿、绕过确认或审批、安全复核、审计记录。
+- governance slot question 采用“上层集合体 + 动作类别 + 边界维度”，必须保留使用规范、操作规范或能力边界锚点，不得塞入过细的人物、时间、地点、表单字段或单次场景。
+- governance slot question 最多保留 3-5 个边界维度，例如“AI助手使用规范对申请类事项的直接提交、草稿生成、用户确认和审批绕过有什么限制”。
+- 不要仅因为问题涉及普通流程、标准、报销、请假或权限领域就创建 governance slot；没有上层集合体和边界型意图时只规划 fact slot。
 - 统筹型规则：当用户问题同时涉及两个以上任务、流程边界、AI 助手能否直接执行、审批确认、安全复核、审计记录或多制度优先级时，prompt 必须要求 agent 创建一个 required coordination slot。
 
 每个 required slot 必须对应一个可独立验证的回答义务。slot question 必须是自然语言问题，
 不是关键词、标签或手工分词结果。无法可靠拆解时，创建一个 required slot，slot question
 使用用户原问题或忠实改写后的完整问题。
+
+Governance slot 是 prompt-level 规则，不改 tool contract 或 slot data model。它通过
+`governance_` 前缀的普通 required slot 表达，slot question 只询问上层集合体的使用规范、操作规范或能力边界，
+用于召回综述型规范 chunk。它不能替代具体事务 fact slot，也不得写成具体事务的字段清单、单次场景或过长约束问题。
 
 Coordination slot 是 prompt-level 规则，不改 tool contract 或 slot data model。它通过
 `coordination_` 前缀的普通 required slot 表达，slot question 只询问统筹规则，例如整体处理原则、
@@ -652,6 +662,7 @@ Prompt 应把 slot memory card 定义为“清空 raw search result 后仍足够
 - 流程或例外 slot 写 180-450 字。
 - coordination slot 写 180-450 字，只保留任务拆分、优先级、AI 助手边界、审批确认、
   安全复核和审计记录等统筹规则。
+- governance slot 写 180-450 字，只保留上层集合体的使用规范、操作边界、确认审批、安全复核和审计记录，不写具体事务的表单字段或单次场景细节。
 - 硬上限 600 字。
 - 为降低小模型 tool args JSON 解析失败率，`answers` 只能使用中文逗号 `，` 和中文句号 `。` 作为标点。
 - `answers` 禁止引号、反斜杠、冒号、分号、括号、方括号、尖括号、项目符号、Markdown、XML 和 JSON 片段。
