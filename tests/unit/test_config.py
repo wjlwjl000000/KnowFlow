@@ -42,6 +42,22 @@ BASE_CONFIG = {
             "context_recall",
         ]
     },
+    "evaluation": {
+        "evaluator_sets": {
+            "runtime_rag": [
+                "faithfulness",
+                "context_precision",
+                "non_llm_context_recall",
+                "answer_correctness",
+            ],
+            "agentic_rag": [
+                "faithfulness",
+                "non_llm_context_recall",
+                "answer_correctness",
+                "cache_hit_rate",
+            ],
+        }
+    },
 }
 
 
@@ -58,7 +74,7 @@ def test_loads_runtime_config_from_yaml():
     assert config.retriever.strategy == "hybrid_rrf"
     assert config.retriever.hybrid.dense_weight == 0.5
     assert config.retriever.hybrid.sparse_weight == 0.5
-    assert config.context.top_n == 8
+    assert config.context.top_n == 3
     assert config.llm.prompt_id == "answer_v1"
 
 

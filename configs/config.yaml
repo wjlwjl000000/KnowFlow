@@ -24,7 +24,7 @@ retriever:
     dense_weight: 0.5
     sparse_weight: 0.5
 context:
-  top_n: 8
+  top_n: 3
 response:
   partial_evidence_top_n: 3
 llm:
@@ -59,7 +59,7 @@ evaluation:
 agentic_rag:
   enabled: true
   max_rounds: 3
-  top_n: 8
+  top_n: 3
   model:
     provider: deepseek
     model: deepseek-v4-flash

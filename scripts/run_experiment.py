@@ -415,8 +415,8 @@ def main(mode: str = "runtime_rag") -> None:
     print(f"  Mode: {mode}  Evaluators: {evaluator_set}")
 
     mode_labels = {
-        "runtime_rag": ("Runtime RAG 单线检索", "KnowFlow Runtime RAG pipeline evaluation"),
-        "agentic_rag": ("Agentic RAG 多线推理", "KnowFlow Agentic RAG pipeline evaluation"),
+        "runtime_rag": ("Runtime RAG 单线检索-n3", "KnowFlow Runtime RAG pipeline evaluation"),
+        "agentic_rag": ("Agentic RAG 多线推理-3n", "KnowFlow Agentic RAG pipeline evaluation"),
     }
     exp_name, exp_desc = mode_labels.get(mode, (f"KnowFlow {mode}", f"KnowFlow {mode} evaluation"))
 
