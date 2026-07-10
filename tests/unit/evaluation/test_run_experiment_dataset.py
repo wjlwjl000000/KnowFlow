@@ -86,4 +86,4 @@ def test_make_ragas_llm_sets_large_structured_output_limit(monkeypatch):
     assert calls[0]["model"] == "deepseek-v4-flash"
     assert calls[0]["client"].api_key == "test-key"
     assert calls[0]["client"].base_url == "https://example.test/v1"
-    assert calls[0]["max_tokens"] >= 8192
+    assert calls[0]["max_tokens"] >= 16384

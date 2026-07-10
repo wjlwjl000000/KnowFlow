@@ -100,6 +100,9 @@ class TestAgenticRAGService:
             retriever_config=MagicMock(),
         )
 
+        mock_chat_openai.assert_called_once()
+        assert mock_chat_openai.call_args.kwargs["temperature"] == 0
+
         mock_create_agent.assert_called_once()
         call_kwargs = mock_create_agent.call_args.kwargs
         assert "tools" in call_kwargs

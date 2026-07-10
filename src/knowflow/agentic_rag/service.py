@@ -71,6 +71,7 @@ class AgenticRAGService:
             model=dedup_model,
             api_key=os.environ.get("SUNFEI_API_KEY", "not-set"),
             base_url=os.environ.get("SUNFEI_BASE_URL", ""),
+            temperature=0,
         )
 
         # Build tools

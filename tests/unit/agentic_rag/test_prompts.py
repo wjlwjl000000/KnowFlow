@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 import pytest
 
@@ -59,6 +59,11 @@ class TestLoadStaticPrompt:
         assert "不得为了语义通顺把一种制度动作改写成另一种制度动作" in prompt
         assert "不得语义升级、降级、扩展、泛化或补入证据中没有出现的责任主体、审批链、限制条件和执行动作" in prompt
         assert "保持 Slot Planning Rules 通用" in prompt
+        assert "slot_question 直接作为检索输入" in prompt
+        assert "必须像知识库标题或FAQ问题" in prompt
+        assert "高价值检索锚点" in prompt
+        assert "删除不改变答案的叙事背景" in prompt
+        assert "不复述 user_question 的整段场景" in prompt
         assert "不要扩展到突然离职、交接、权限回收、IT 账号处理" in prompt
         assert "answer 只能使用中文逗号，和中文句号。作为标点" in prompt
         assert "禁止引号，反斜杠，冒号，分号，括号，方括号，尖括号，项目符号，Markdown，XML，JSON 片段" in prompt

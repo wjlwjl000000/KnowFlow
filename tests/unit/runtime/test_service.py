@@ -22,7 +22,7 @@ from knowflow.config import (
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 from knowflow.contracts.runtime import PARTIAL_PREFIX
 from knowflow.runtime.models import LLMAnswerDecision
-from knowflow.runtime.service import RuntimeRAGService
+from knowflow.runtime.service import RuntimeRAGService, _build_llm
 
 
 # ---------------------------------------------------------------------------
@@ -123,6 +123,24 @@ def _make_test_config(context_window: int = 128000, top_n: int = 8, partial_evid
 @pytest.fixture
 def base_system_prompt() -> str:
     return "你是知识库回答判定模型。"
+
+
+def test_build_llm_uses_deterministic_temperature(monkeypatch):
+    calls = []
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+        def with_structured_output(self, schema):
+            self.schema = schema
+            return self
+
+    monkeypatch.setattr("knowflow.runtime.service.ChatOpenAI", FakeChatOpenAI)
+
+    _build_llm(_make_test_config())
+
+    assert calls[0]["temperature"] == 0
 
 
 @pytest.fixture

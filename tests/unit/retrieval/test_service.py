@@ -11,10 +11,25 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
-from knowflow.config import HybridConfig, RetrieverConfig
+from knowflow.config import HybridConfig, QueryRewriterConfig, RetrieverConfig
 from knowflow.contracts.retrieval import CandidateNode, NodeMetadata
 from knowflow.retrieval.bm25_loader import BM25Loader
-from knowflow.retrieval.service import RetrievalService, build_retriever
+from knowflow.retrieval.service import QueryRewriter, RetrievalService, build_retriever
+
+
+def test_query_rewriter_uses_deterministic_temperature(monkeypatch):
+    calls = []
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr("knowflow.retrieval.service.ChatOpenAI", FakeChatOpenAI)
+
+    rewriter = QueryRewriter(QueryRewriterConfig(enabled=True, provider="openai", model="rewrite-model"))
+    rewriter._init_llm()
+
+    assert calls[0]["temperature"] == 0
 
 
 # ---------------------------------------------------------------------------

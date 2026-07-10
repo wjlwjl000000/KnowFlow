@@ -99,6 +99,7 @@ def create_app() -> FastAPI:
             model=cfg.agentic_rag.model.model,
             api_key=api_key,
             base_url=base_url,
+            temperature=0,
         )
 
         # Query rewriter for BM25/keyword channel in dual-path retrieval

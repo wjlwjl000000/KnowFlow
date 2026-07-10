@@ -69,7 +69,7 @@ from knowflow.evaluation.evaluators import (
 from knowflow.evaluation.experiment import rag_task, agentic_rag_task
 
 
-RAGAS_EVALUATOR_MAX_TOKENS = 8192
+RAGAS_EVALUATOR_MAX_TOKENS = 16384
 EXPERIMENT_DATASET_LIMIT = 48
 
 EXPERIMENT_RATE_PER_MINUTE = 0  # Set to 0 to disable rate limiting
@@ -242,6 +242,7 @@ def _build_agentic_rag_service():
         model=cfg.agentic_rag.model.model,
         api_key=api_key,
         base_url=base_url,
+        temperature=0,
     )
 
     # Query rewriter for BM25/keyword channel in dual-path retrieval

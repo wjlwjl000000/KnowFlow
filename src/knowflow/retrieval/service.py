@@ -191,7 +191,7 @@ class QueryRewriter:
             extra["openai_api_key"] = api_key
         if base_url:
             extra["openai_api_base"] = base_url
-        self._llm = ChatOpenAI(model=self._config.model, **extra)
+        self._llm = ChatOpenAI(model=self._config.model, temperature=0, **extra)
 
         self._bm25_prompt = (
             _PROMPTS_DIR / "rewrite_bm25.md"
