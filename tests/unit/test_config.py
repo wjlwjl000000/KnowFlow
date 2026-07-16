@@ -48,12 +48,14 @@ BASE_CONFIG = {
                 "faithfulness",
                 "context_precision",
                 "non_llm_context_recall",
-                "answer_correctness",
+                "reference_claim_recall",
+                "reference_fact_f2",
             ],
             "agentic_rag": [
                 "faithfulness",
                 "non_llm_context_recall",
-                "answer_correctness",
+                "reference_claim_recall",
+                "reference_fact_f2",
                 "cache_hit_rate",
             ],
         }

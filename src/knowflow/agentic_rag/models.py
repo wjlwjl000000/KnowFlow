@@ -94,6 +94,7 @@ class KnowFlowAgentState(AgentState):
     remaining_searches: int
     answer_slots: Annotated[dict[str, dict], _merge_answer_slots]
     final_memory_read: bool
+    final_xml_retry_count: int
     next_marker_index: int
     write_rejections: Annotated[dict[str, int], _merge_write_rejections]
     early_final_blocked: bool

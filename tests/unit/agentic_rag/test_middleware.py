@@ -1,8 +1,9 @@
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.tool import invalid_tool_call
 
 from knowflow.agentic_rag.middleware import (
     build_system_prompt,
+    guard_final_xml,
     guard_invalid_tool_calls,
 )
 from knowflow.agentic_rag.models import AgenticRAGContext
@@ -116,3 +117,44 @@ class TestGuardInvalidToolCalls:
         }
 
         assert guard_invalid_tool_calls.after_model(state, runtime=None) is None
+
+
+class TestGuardFinalXml:
+    def test_retries_malformed_final_xml_once_with_human_feedback(self) -> None:
+        state = {
+            "messages": [AIMessage(content="plain final answer")],
+            "final_xml_retry_count": 0,
+        }
+
+        result = guard_final_xml.after_agent(state, runtime=None)
+
+        assert result is not None
+        assert result["jump_to"] == "model"
+        assert result["final_xml_retry_count"] == 1
+        [message] = result["messages"]
+        assert isinstance(message, HumanMessage)
+        assert "final XML" in message.content
+        assert "<final_answer>" in message.content
+
+    def test_accepts_strict_final_answer_xml(self) -> None:
+        state = {
+            "messages": [
+                AIMessage(
+                    content=(
+                        "<final_answer><answerable>answer</answerable>"
+                        "</final_answer>"
+                    )
+                )
+            ],
+            "final_xml_retry_count": 0,
+        }
+
+        assert guard_final_xml.after_agent(state, runtime=None) is None
+
+    def test_does_not_loop_after_xml_retry_is_exhausted(self) -> None:
+        state = {
+            "messages": [AIMessage(content="invalid xml")],
+            "final_xml_retry_count": 1,
+        }
+
+        assert guard_final_xml.after_agent(state, runtime=None) is None

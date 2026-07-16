@@ -17,6 +17,7 @@ from knowflow.evaluation.evaluators import (
     context_recall_evaluator,
     faithfulness_evaluator,
     non_llm_context_recall_evaluator,
+    reference_claim_recall_evaluator,
 )
 
 
@@ -25,7 +26,8 @@ EVALUATOR_FUNCTIONS: dict[str, object] = {
     "faithfulness": faithfulness_evaluator,
     "context_precision": context_precision_evaluator,
     "context_recall": context_recall_evaluator,
-    "answer_correctness": answer_correctness_evaluator,
+    "reference_claim_recall": reference_claim_recall_evaluator,
+    "reference_fact_f2": answer_correctness_evaluator,
     "non_llm_context_recall": non_llm_context_recall_evaluator,
     "cache_hit_rate": cache_hit_rate_evaluator,
 }

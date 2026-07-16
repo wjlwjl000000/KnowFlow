@@ -80,6 +80,27 @@ def faithfulness_evaluator(
     return {"score": score, "explanation": reason}
 
 
+def reference_claim_recall_evaluator(
+    input: dict[str, Any],
+    output: dict[str, Any],
+    expected: dict[str, Any],
+    *,
+    metric_factory: MetricFactory,
+    **kwargs: Any,
+) -> dict:
+    """Score how completely the answer covers the reference claims.
+
+    Extra response claims are deliberately ignored. Faithfulness remains the
+    separate metric for judging whether those claims are grounded in context.
+    """
+    score, reason = _score(
+        metric_factory,
+        response=output["answer"],
+        reference=expected["reference"],
+    )
+    return {"score": score, "explanation": reason}
+
+
 def answer_correctness_evaluator(
     input: dict[str, Any],
     output: dict[str, Any],

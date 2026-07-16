@@ -1,4 +1,4 @@
-﻿# Agentic RAG 槽位驱动修复设计
+# Agentic RAG 槽位驱动修复设计
 
 Status: Proposed
 Last Updated: 2026-07-07
@@ -867,6 +867,8 @@ Final answer
 任一模型轮次如果产生 `invalid_tool_calls`，`guard_invalid_tool_calls` 会在路由结束前插入短错误
 ToolMessage，并跳回 model 要求重新生成合法 tool arguments。
 
+Agent 结束前，`guard_final_xml` 作为 `@after_agent` middleware 校验最后一条 AIMessage：根标签必须为 `final_answer`，且只允许最多各一个非空的 `answerable`、`unanswerable` 子标签，不允许标签外正文、属性或嵌套标签。校验失败时仅插入一条短 HumanMessage，`jump_to="model"` 要求模型直接重写最终 XML；重试上限为一次，重试阶段禁止 search 或其他 tool call。达到上限后保留服务层健康检查作为保守兜底。
+
 关键收敛规则：
 
 - 未规划 slot，不得检索；检索单位永远是 slot。
@@ -926,13 +928,14 @@ Agent 返回后，`AgenticRAGService.ask()` 检查：
 
 验收目标先聚焦现有指标：
 
-- `answer_correctness`
+- `reference_claim_recall`：reference 关键事实覆盖率，作为主回答覆盖指标。
+- `reference_fact_f2`：严格 answer-reference 对齐诊断，不等同于一般回答正确率。
 - `faithfulness`
 - `non_llm_context_recall`
 - `cache_hit_rate`
 
 评估时使用同一数据集对比 Runtime RAG 基线和修复前 Agentic RAG。首要目标是让
-Agentic RAG 在现有可比指标上稳定高于 Runtime RAG 基线；若某个指标没有 Runtime RAG
+Agentic RAG 在 `reference_claim_recall`、`faithfulness` 和 `non_llm_context_recall` 等现有可比指标上稳定高于 Runtime RAG 基线；若某个指标没有 Runtime RAG
 对应字段，则至少不得低于修复前 Agentic RAG。`cache_hit_rate` 作为现有指标保留，
 但不能替代回答质量验收。
 
@@ -943,6 +946,7 @@ Agentic RAG 在现有可比指标上稳定高于 Runtime RAG 基线；若某个�
 ```text
 answer_slots: [{slot_id, slot_question, required, status, source_count}]
 final_memory_read
+final_xml_retry_count
 write_rejections: {
   invalid_args,
   unknown_slot,
@@ -956,6 +960,7 @@ cache_hit_rate
 
 - 判断 agent 是否拆出了正确 slot。
 - 判断 final 前是否读取过 final slot memory。
+- 判断是否触发过最终 XML 格式重试。
 - 判断 write 失败是参数错误、未知 slot 还是未知 marker。
 - 判断服务层是否拦截了提前 final。
 - 判断缓存命中是否异常下降。
@@ -1033,7 +1038,7 @@ role_self_approval_constraint
 | 文件 | 明确改动内容 |
 |---|---|
 | `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；`source_pool` 使用有序去重 reducer，承载所有已召回 chunk；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
-| `src/knowflow/agentic_rag/middleware.py` | 保留 `@dynamic_prompt` 注入 Knowledge Memory；新增 `@after_model` invalid tool-call guard，监测已注册 tool 的 `invalid_tool_calls`，插入短错误 ToolMessage 并 `jump_to="model"` |
+| `src/knowflow/agentic_rag/middleware.py` | 保留 `@dynamic_prompt` 注入 Knowledge Memory；新增 `@after_model` invalid tool-call guard；新增 `@after_agent` final XML guard，对不合法终端 XML 插入短 HumanMessage 并一次 `jump_to="model"` 重试 |
 | `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`，并把每轮返回的全部去重 chunk 写入 `source_pool`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers=None)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入、answer JSON 安全约束和 marker 可选；工具函数体不因已解析成功的 answer 标点拒绝写入 |
 | `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools 和两个 middleware；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
 | `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
@@ -1093,11 +1098,12 @@ role_self_approval_constraint
 2. “L3 上海出差住宿超标”样本：必须覆盖住宿标准、超标处理、本人不可审批三个 required slots。
 3. 构造无关召回样本：相邻政策被召回但不能写入无对应 slot 的 final answer。
 4. 构造 early final 样本：pending required slot 存在时，服务层不得沉淀 Knowledge Memory，并将缺口写入 `unanswerable`。
+5. 构造非法终端 XML 样本：`@after_agent` 应在不检索、不调用工具的前提下要求模型重写一次。
 
 评估验证：
 
 - 使用同一评估集对比 Runtime RAG 基线、修复前 Agentic RAG、修复后 Agentic RAG。
-- 验证修复后 Agentic RAG 的 `answer_correctness`、`faithfulness`、`non_llm_context_recall`、`cache_hit_rate` 高于对应基线；若某项没有 Runtime RAG 对应字段，则至少不得低于修复前 Agentic RAG。
+- 验证修复后 Agentic RAG 的 `reference_claim_recall`、`faithfulness`、`non_llm_context_recall`、`cache_hit_rate` 高于对应基线；`reference_fact_f2` 仅用于观察严格对齐风险；若某项没有 Runtime RAG 对应字段，则至少不得低于修复前 Agentic RAG。
 - 不把 slot coverage 等后置指标作为本期验收项。
 
 ## 13. 设计取舍

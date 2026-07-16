@@ -1,4 +1,4 @@
-﻿# 09 Evaluation
+# 09 Evaluation
 
 Status: Accepted
 Last Updated: 2026-07-03
@@ -66,24 +66,28 @@ v1 主要支持初始导入和维护导入。
 
 v1 使用 Ragas，指标按评估模式配置：
 
-**RuntimeRAG（4 指标）：**
+**RuntimeRAG（5 指标）：**
 ```text
 faithfulness
 context_precision
 non_llm_context_recall
-answer_correctness            # Ragas AnswerCorrectness factuality-only
+reference_claim_recall          # reference 关键事实覆盖率
+reference_fact_f2               # 严格 answer-reference 对齐诊断
 ```
 
-**AgenticRAG（4 指标）：**
+**AgenticRAG（5 指标）：**
 ```text
 faithfulness
 non_llm_context_recall
-answer_correctness
+reference_claim_recall
+reference_fact_f2
 cache_hit_rate
 ```
 
-> AgenticRAG 不含 `context_precision`：source_pool 的 chunk 均为 LLM 主动引用，precision 天然趋近 1.0，无区分度。
-> `answer_correctness` 使用 Ragas 内置 AnswerCorrectness，配置为 `weights=[1.0, 0.0]` 和 `beta=2.0`，按 statement-level TP/FP/FN 评估 answer 对 reference 关键事实的覆盖。
+> AgenticRAG 不含 `context_precision`：source_pool 的 chunk 均为系统自动沉淀的已召回证据，precision 天然趋近 1.0，无区分度。
+> `reference_claim_recall` 是主回答覆盖指标：仅将 reference 拆成高原子度、高覆盖度的事实，并逐条判断 answer 是否蕴含这些事实。answer 的额外内容不会影响该分数。
+> `reference_fact_f2` 保留 Ragas 内置 AnswerCorrectness，配置为 `weights=[1.0, 0.0]`、`beta=2.0`。它会将 answer 中 reference 未覆盖的事实记为 FP，因此只作为严格对齐诊断，不再代表一般意义上的回答正确率。
+> `faithfulness` 继续独立判断 answer 中的陈述是否能由实际召回 contexts 支撑。
 
 指标组合通过 `configs/config.yaml` 的 `evaluation.evaluator_sets` 配置，按 `--mode` 参数（`runtime_rag` / `agentic_rag`）调度。
 

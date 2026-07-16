@@ -58,6 +58,7 @@ from ragas.metrics.collections.faithfulness import Faithfulness
 from ragas.metrics import NonLLMContextRecall
 
 from knowflow.config import load_runtime_config
+from knowflow.evaluation.reference_claim_recall import ReferenceClaimRecall
 from knowflow.evaluation.evaluators import (
     answer_correctness_evaluator,
     cache_hit_rate_evaluator,
@@ -65,6 +66,7 @@ from knowflow.evaluation.evaluators import (
     context_recall_evaluator,
     faithfulness_evaluator,
     non_llm_context_recall_evaluator,
+    reference_claim_recall_evaluator,
 )
 from knowflow.evaluation.experiment import rag_task, agentic_rag_task
 
@@ -112,8 +114,19 @@ def _make_context_recall(make_llm):
     return evaluate
 
 
-def _make_answer_correctness(make_llm):
-    @create_evaluator(name="answer_correctness", kind="LLM")
+def _make_reference_claim_recall(make_llm):
+    @create_evaluator(name="reference_claim_recall", kind="LLM")
+    def evaluate(input, output, expected):
+        llm = make_llm()
+        metric = ReferenceClaimRecall(llm=llm)
+        return reference_claim_recall_evaluator(
+            input, output, expected, metric_factory=lambda: metric
+        )
+    return evaluate
+
+
+def _make_reference_fact_f2(make_llm):
+    @create_evaluator(name="reference_fact_f2", kind="LLM")
     def evaluate(input, output, expected):
         llm = make_llm()
         metric = AnswerCorrectness(llm=llm, weights=[1.0, 0.0], beta=2.0)
@@ -140,7 +153,8 @@ EVALUATOR_REGISTRY: dict[str, Callable] = {
     "faithfulness": _make_faithfulness,
     "context_precision": _make_context_precision,
     "context_recall": _make_context_recall,
-    "answer_correctness": _make_answer_correctness,
+    "reference_claim_recall": _make_reference_claim_recall,
+    "reference_fact_f2": _make_reference_fact_f2,
     "non_llm_context_recall": _make_non_llm_context_recall,
     "cache_hit_rate": _make_cache_hit_rate,
 }
