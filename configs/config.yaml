@@ -60,7 +60,7 @@ evaluation:
       - cache_hit_rate
 agentic_rag:
   enabled: true
-  max_rounds: 3
+  max_rounds: 5
   top_n: 8
   model:
     provider: deepseek
