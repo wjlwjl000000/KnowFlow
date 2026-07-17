@@ -146,6 +146,10 @@ def make_write_slot_answers():
         Args:
             slot_ids: Existing answer slot ids to write.
             statuses: Per-slot status, either "answered" or "unanswerable".
+                Write "answered" ONLY when every explicit constraint in the
+                slot_question is addressed. If any dimension (role, action,
+                object, condition, boundary) is missing from the evidence,
+                write "unanswerable" instead and specify the exact gap.
             answers: Per-slot answer text. Each answer must be one plain line.
                 Use only Chinese comma "，" and Chinese period "。" as
                 punctuation. Do not use quotes, backslashes, colons, semicolons,
@@ -198,6 +202,42 @@ def make_write_slot_answers():
                         "messages": _tool_message(f"Error: unknown marker: {marker}", runtime),
                     })
             normalized_batches.append(normalized_markers)
+
+        # Shallow-answer self-check: when writing "answered", verify the answer
+        # text contains enough of the slot_question's key content words.
+        # This catches partial answers that miss one or more explicit constraints.
+        import re as _re
+        _STOP_WORDS = {
+            "什么", "哪些", "如何", "是否", "怎么", "为什么", "多少",
+            "可以", "需要", "应该", "必须", "不能", "能够", "可能",
+            "这个", "那个", "每个", "一个", "这种", "那种",
+            "的是", "中的", "用于", "对于", "根据", "按照",
+            "进行", "处理", "使用", "包括", "以及", "或者",
+            "要求", "规定", "标准", "制度", "政策",
+        }
+        shallow_count = 0
+
+        for slot_id, status, answer in zip(slot_ids, statuses, answers):
+            if status != "answered":
+                continue
+            answer_text = str(answer).strip()
+            slot_question = str(slots[slot_id].get("slot_question", ""))
+
+            # Extract 2+ char Chinese words from slot_question, filter stop words
+            q_words = [
+                w for w in _re.findall(r"[一-鿿]{2,}", slot_question)
+                if w not in _STOP_WORDS
+            ]
+            if not q_words:
+                continue
+
+            # Count key words present in answer
+            hit = sum(1 for w in q_words if w in answer_text)
+            hit_rate = hit / len(q_words)
+
+            # Flag as shallow: answer too short OR < 30% key word coverage
+            if len(answer_text) < 50 or hit_rate < 0.3:
+                shallow_count += 1
 
         updated_slots: dict[str, dict] = {}
 
@@ -256,6 +296,7 @@ def make_write_slot_answers():
             "source_pool": [],
             "marker_to_chunk_id": {},
             "messages": message_updates,
+            "write_rejections": {"shallow_answer": shallow_count},
         })
 
     return write_slot_answers
