@@ -1,7 +1,7 @@
 # Agentic RAG 槽位驱动修复设计
 
 Status: Proposed
-Last Updated: 2026-07-07
+Last Updated: 2026-07-19
 Owner: KnowFlow
 
 ## 1. 背景
@@ -468,6 +468,10 @@ final 前规则：
 - slot memory 是内部证据账本，不是最终回答大纲；最终答案必须回到用户原始问题的问法、身份、条件和输出意图。
 - 多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释，不得按 slot_id / slot_question / 子问题清单机械复述。
 - 最终回答采用评估友好风格：短、准、少发挥；只允许做回答原问题所必需的确定性一步推理。
+
+#### Clean final synthesis A/B
+
+为隔离最终整合的上下文干扰，当前实验变体不拆分检索 Agent，也不更换模型。Agent 完成 required slot、调用 `read_slot_memory("final")` 后，`AgenticRAGService` 使用同一 LLM 发起一次新的无工具调用。该调用只接收原始用户问题和 `format_slot_memory_xml(answer_slots, "final")` 的输出，不接收 Agent 消息历史、raw search results、`source_pool`、Knowledge Memory、reference 或 reference contexts。若该调用失败或未返回 XML，则回退到 Agent 原 final；`source_pool` 保持不变并继续作为 faithfulness 的评估上下文。该变体用于与原工作流比较“干净最终上下文”本身的增益。
 - 不主动计算、扩展或给建议；例如用户未明确询问总额或预算时，不根据“天数 × 单价”主动计算合计金额。
 - 不写证据中未明确出现的泛化建议、材料清单、风险提醒或相邻流程。
 
@@ -1040,8 +1044,8 @@ role_self_approval_constraint
 | `src/knowflow/agentic_rag/models.py` | 增加 `AnswerSlot` / slot memory card 结构；在 agent state 中加入 `answer_slots`、slot memory、`final_memory_read`、最小监控字段；修正 active marker map 的清空 reducer，确保 write 后旧 marker 不能复用；`source_pool` 使用有序去重 reducer，承载所有已召回 chunk；旧 `sub_queries` / `mastered_info` 不再作为新流程 source of truth |
 | `src/knowflow/agentic_rag/middleware.py` | 保留 `@dynamic_prompt` 注入 Knowledge Memory；新增 `@after_model` invalid tool-call guard；新增 `@after_agent` final XML guard，对不合法终端 XML 插入短 HumanMessage 并一次 `jump_to="model"` 重试 |
 | `src/knowflow/agentic_rag/tools.py` | 新增 `upsert_answer_slots`、`read_slot_memory`；把 `search_knowledge_base` 改为接收 `slot_ids` 并从 state 读取 `slot_question`，并把每轮返回的全部去重 chunk 写入 `source_pool`；把 `write_answer(indexes, ...)` 替换为 `write_slot_answers(slot_ids, statuses, answers, markers=None)`；write 返回短确认并清理 raw search ToolMessage；docstring 写清 runtime 注入、answer JSON 安全约束和 marker 可选；工具函数体不因已解析成功的 answer 标点拒绝写入 |
-| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools 和两个 middleware；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
-| `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用 |
+| `src/knowflow/agentic_rag/service.py` | 注册新的 slot tools 和两个 middleware；声明 `AgenticRAGContext` / `context_schema`，让 middleware 读取 `runtime.context` 时不触发 context 序列化告警；初始化 slot state 和最小监控字段；final 后检查 pending required slot、`final_memory_read` 和 sources 来源；在健康 final memory 后以同一模型执行无历史的 clean final synthesis；early final 时不沉淀 Knowledge Memory，并把缺口写入 `unanswerable` |
+| `src/knowflow/agentic_rag/prompts.py` | 更新 `exit_prompt`：出现后禁止 search，只允许读取或使用 final slot memory；移除或替换旧 `format_draft_memory` 的使用路径，提供 slot memory XML helper 给 `read_slot_memory` 复用；定义 clean final synthesis 的静态 prompt 与仅含原问题、final slot memory 的动态输入 |
 | `configs/prompts/agentic_system.md` | 改为槽位状态机 few-shot：question understanding、slot planning、slot-only search、slot write/read、`exit_prompt` 终止规则、XML 标签定义；不在 prompt 中重复 tool contract |
 | `configs/prompts/rewrite_bm25.md` | 从纯规则改为 few-shot BM25 查询重写 prompt |
 | `src/knowflow/evaluation/experiment.py` | 修正 agentic adapter：`answer` 合并 `answerable` 和非空 `unanswerable`，`sources` 来自系统自动注入的全量 `source_pool`，继续输出 `cache_hit_rate`；不新增 slot 诊断指标 |
@@ -1099,6 +1103,7 @@ role_self_approval_constraint
 3. 构造无关召回样本：相邻政策被召回但不能写入无对应 slot 的 final answer。
 4. 构造 early final 样本：pending required slot 存在时，服务层不得沉淀 Knowledge Memory，并将缺口写入 `unanswerable`。
 5. 构造非法终端 XML 样本：`@after_agent` 应在不检索、不调用工具的前提下要求模型重写一次。
+6. 构造健康 final slot memory：clean final 调用只能接收原问题和 final slot memory，不得收到 raw chunk 或 Agent 历史；required slot pending 时不得调用。
 
 评估验证：
 

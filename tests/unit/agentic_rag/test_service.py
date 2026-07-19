@@ -2,7 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from knowflow.agentic_rag.models import (
     AgenticRAGContext,
@@ -66,6 +66,110 @@ def _slot(
 
 
 class TestAgenticRAGService:
+    @patch("knowflow.agentic_rag.service.create_agent")
+    @patch("knowflow.agentic_rag.service.ChatOpenAI")
+    def test_ask_regenerates_healthy_final_from_clean_slot_memory(
+        self,
+        mock_chat_openai,
+        mock_create_agent,
+        mock_retrieval_service,
+        mock_llm,
+        agentic_config,
+    ) -> None:
+        mock_agent = MagicMock()
+        mock_agent.ainvoke = AsyncMock(
+            return_value={
+                "messages": [
+                    AIMessage(
+                        content="<final_answer><answerable>agent final</answerable></final_answer>"
+                    )
+                ],
+                "answer_slots": {
+                    "lodging_standard": _slot(
+                        "lodging_standard", "answered", "lodging is 500"
+                    ),
+                },
+                "source_pool": [
+                    {
+                        "chunk_id": "id_abc",
+                        "content": "raw source must stay outside the final prompt",
+                        "title": "Travel Policy",
+                    }
+                ],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 1,
+                "final_memory_read": True,
+                "write_rejections": {},
+                "early_final_blocked": False,
+            }
+        )
+        mock_create_agent.return_value = mock_agent
+        mock_llm.ainvoke = AsyncMock(
+            return_value=AIMessage(
+                content="<final_answer><answerable>clean final</answerable></final_answer>"
+            )
+        )
+
+        service = AgenticRAGService(
+            retrieval_service=mock_retrieval_service,
+            llm=mock_llm,
+            config=agentic_config,
+            retriever_config=MagicMock(),
+        )
+
+        result = asyncio.run(service.ask("What is the lodging limit?"))
+
+        assert result.answerable == "clean final"
+        final_messages = mock_llm.ainvoke.call_args.args[0]
+        assert len(final_messages) == 2
+        assert isinstance(final_messages[0], SystemMessage)
+        assert isinstance(final_messages[1], HumanMessage)
+        assert "What is the lodging limit?" in final_messages[1].content
+        assert "lodging is 500" in final_messages[1].content
+        assert "raw source must stay outside the final prompt" not in final_messages[1].content
+
+    @patch("knowflow.agentic_rag.service.create_agent")
+    @patch("knowflow.agentic_rag.service.ChatOpenAI")
+    def test_ask_skips_clean_final_when_required_slot_is_pending(
+        self,
+        mock_chat_openai,
+        mock_create_agent,
+        mock_retrieval_service,
+        mock_llm,
+        agentic_config,
+    ) -> None:
+        mock_agent = MagicMock()
+        mock_agent.ainvoke = AsyncMock(
+            return_value={
+                "messages": [
+                    AIMessage(
+                        content="<final_answer><answerable>partial answer</answerable></final_answer>"
+                    )
+                ],
+                "answer_slots": {
+                    "pending_slot": _slot("pending_slot", "pending"),
+                },
+                "source_pool": [],
+                "marker_to_chunk_id": {},
+                "remaining_searches": 0,
+                "final_memory_read": False,
+                "write_rejections": {},
+                "early_final_blocked": False,
+            }
+        )
+        mock_create_agent.return_value = mock_agent
+
+        service = AgenticRAGService(
+            retrieval_service=mock_retrieval_service,
+            llm=mock_llm,
+            config=agentic_config,
+            retriever_config=MagicMock(),
+        )
+
+        asyncio.run(service.ask("complex question"))
+
+        mock_llm.ainvoke.assert_not_called()
+
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
     def test_creates_agent_with_tools_and_middleware(
@@ -171,6 +275,7 @@ class TestAgenticRAGService:
             "invalid_args": 0,
             "unknown_slot": 0,
             "unknown_marker": 0,
+            "shallow_answer": 0,
         }
         assert input_dict["early_final_blocked"] is False
         assert "sub_queries" not in input_dict

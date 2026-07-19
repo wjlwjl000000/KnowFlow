@@ -1,7 +1,7 @@
 # 09 Evaluation
 
 Status: Accepted
-Last Updated: 2026-07-03
+Last Updated: 2026-07-19
 Owner: KnowFlow
 
 ## 职责
@@ -97,5 +97,7 @@ Phoenix `run_experiment` 的 task 按 mode 分发：
 
 - `runtime_rag`：调用 `RuntimeRAGService.ask()`，输出含 `answer`、`response_type`、`citations`、`selected_context`
 - `agentic_rag`：调用 `AgenticRAGService.ask()`，输出含 `answer`（answerable + unanswerable 拼接）、`sources`（原文 content 列表）
+
+Agentic RAG 的 clean-final A/B 变体保持 slot planning、检索、write 和 `source_pool` 不变。在 required slot 已收敛且已读取 final slot memory 后，服务使用同一模型发起一次无工具、无 Agent 历史的最终整合调用；该调用的动态输入仅为 `user_input` 与 final slot memory。它不接收 raw chunks、知识记忆、reference 或 reference contexts，评估 faithfulness 时仍使用原 `source_pool`。
 
 Ragas evaluator 通过 `_context_contents()` 适配双模式 contexts 提取：RuntimeRAG 从 `selected_context` 取 content，AgenticRAG 直接消费 `sources`。
