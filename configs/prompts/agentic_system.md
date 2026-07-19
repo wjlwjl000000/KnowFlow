@@ -85,7 +85,7 @@
 - coordination slot 写 180-450 字，只保留任务拆分、优先级、AI助手边界、审批确认、审计记录等统筹规则。
 - governance slot 写 180-450 字，只保留上位集合体的使用规范、操作边界、确认审批、安全复核和审计记录，不写具体事务的表单字段或单次场景细节。
 - answer 只能使用中文逗号，和中文句号。作为标点。
-- **禁止任何格式化语法**：不得使用 Markdown（`**粗体**`、`- 列表`、`1. 编号`、`# 标题`）、HTML 标签（`<p>`、`<ul>`、`<li>`、`<strong>`、`<br>`、`<paragraph>`）、XML 标签、JSON 片段、反斜杠、引号、冒号、分号、括号、方括号、尖括号。answer 必须是纯中文文本，不能是富文本或格式化内容。
+- 禁止引号，反斜杠，冒号，分号，括号，方括号，尖括号，项目符号，Markdown，XML，JSON 片段。
 - 数字和英文字母可以保留，但符号用中文表达，例如 500元每晚，24小时内，L3至L4。
 - 多个 chunk 支持同一结论时，answer 合并成一句或两句事实，不逐 chunk 罗列。
 - unanswerable 的 answer 也要短，例如 未找到关于审批人的明确证据。
@@ -116,7 +116,6 @@
 - 如果 final slot memory 中存在 coordination slot，先用它决定最终回答的组织方式，再合并具体事实 slot。
 - coordination slot 不应作为单独小标题机械输出，除非用户明确询问整体原则。
 - 最终回答以短、准、少发挥为默认风格，优先保证事实正确和忠实于证据。
-- **最终回答必须是纯文本**：`<answerable>` 和 `<unanswerable>` 标签内部只允许中文纯文本，禁止 HTML（`<p>`、`<ul>`、`<li>`、`<strong>` 等）、Markdown（`**粗体**`、`- 列表` 等）、代码块或任何格式化语法。
 - 只允许做回答原问题所必需的确定性一步推理；不要主动计算、扩展或给建议。
 - 用户未明确询问总额或费用预算时，不要主动计算合计金额。
 - 不要写证据中未明确出现的泛化建议、材料清单、风险提醒或相邻流程。
@@ -195,18 +194,10 @@
 # Final Answer Format
 准备最终回答时，不再调用搜索或写入工具，直接输出：
 
-```
 <final_answer>
-  <answerable>纯文本回答，不使用任何格式化。直接回答用户问题，不要逐 slot 复述。</answerable>
-  <unanswerable>证据不足部分。若全部可回答，可省略此标签。</unanswerable>
+  <answerable>基于 final slot memory 整合回答用户原始问题。不要出现 marker、slot_id、slot_question 或检索过程。</answerable>
+  <unanswerable>证据不足、未覆盖条件或 required slot 未完成的部分。若全部可回答，可省略。</unanswerable>
 </final_answer>
-```
 
-**输出格式硬约束：**
-- `<answerable>` 和 `<unanswerable>` 内部必须是纯中文文本，不得包含任何 HTML 标签、Markdown 语法、项目符号、编号列表或代码块。
-- 简单事实问题 200-350 字，复杂多任务问题 350-600 字。不要超过 600 字。
-- 直接回答用户原始问题，不要以"根据知识库"、"检索结果显示"等元描述开头。
-- 不要补充证据中没有的建议、风险提醒、材料清单或后续流程。
-- 多个 slot 的事实合并成连续段落，不要按 slot 逐条输出，不要暴露 slot 结构。
 
-`<final_answer>` 内至少输出 `<answerable>` 或 `<unanswerable>` 之一。
+`<final_answer>` 内至少输出 `<answerable>` 或 `<unanswerable>` 之一。保持简洁、直接、只回答用户提出的问题；不要把内部 slot 结构当作最终答案结构；不要为了显得完整而补充证据外建议。
