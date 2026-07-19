@@ -3,7 +3,7 @@ import re
 
 from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 
 from knowflow.agentic_rag.knowledge_memory import KnowledgeMemoryService
 from knowflow.agentic_rag.middleware import (
@@ -18,8 +18,6 @@ from knowflow.agentic_rag.models import (
     WriteRejections,
 )
 from knowflow.agentic_rag.prompts import (
-    format_final_synthesis_input,
-    get_final_synthesis_prompt,
     load_static_prompt,
 )
 from knowflow.agentic_rag.tools import (
@@ -155,13 +153,7 @@ class AgenticRAGService:
         # The system prompt instructs the LLM to wrap them in XML tags.
         structured_final = self._has_structured_final_message(messages)
         final_answer = self._parse_final_message(messages)
-        synthesized_final = await self._synthesize_final_answer(question, state)
-        if synthesized_final is not None:
-            final_message, final_answer = synthesized_final
-            messages.append(final_message)
-            structured_final = self._has_structured_final_message([final_message])
 
-        # Include the clean synthesis call in the request-level cache summary.
         self._log_cache_summary(messages)
         early_final_blocked = self._apply_final_health_check(
             final_answer,
@@ -253,31 +245,6 @@ class AgenticRAGService:
             (final_answer.unanswerable + "\n") if final_answer.unanswerable else ""
         ) + "\n".join(missing_parts)
         return True
-
-    async def _synthesize_final_answer(
-        self, question: str, state: dict
-    ) -> tuple[object, FinalAnswer] | None:
-        """Regenerate a healthy final from only the question and final slot memory."""
-        if self._pending_required_slots(state) or not state.get("final_memory_read"):
-            return None
-
-        try:
-            message = await self._llm.ainvoke(
-                [
-                    SystemMessage(content=get_final_synthesis_prompt()),
-                    HumanMessage(
-                        content=format_final_synthesis_input(
-                            question, state.get("answer_slots", {})
-                        )
-                    ),
-                ]
-            )
-        except Exception:
-            return None
-
-        if not self._has_structured_final_message([message]):
-            return None
-        return message, self._parse_final_message([message])
 
     def _log_cache_summary(self, messages: list) -> None:
         """Aggregate usage_metadata across all AIMessages and print one cache summary."""

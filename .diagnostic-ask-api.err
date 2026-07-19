@@ -1,0 +1,11 @@
+E:\E\Environment\anaconda3\envs\langchain\lib\site-packages\torch\onnx\_internal\registration.py:167: OnnxExporterWarning: Symbolic function 'aten::scaled_dot_product_attention' already registered for opset 14. Replacing the existing function with new function. This is unexpected. Please report it on https://github.com/pytorch/pytorch/issues.
+  warnings.warn(
+INFO:     Started server process [13036]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+Building prefix dict from the default dictionary ...
+Dumping model to file cache C:\Users\12943\AppData\Local\Temp\jieba.cache
+Loading model cost 1.490 seconds.
+Prefix dict has been built successfully.
+ERROR conda.cli.main_run:execute(125): `conda run python -m uvicorn knowflow.main:app --host 127.0.0.1 --port 8000` failed. (See above for error)

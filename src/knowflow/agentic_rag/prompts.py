@@ -24,13 +24,6 @@ _EXIT_PROMPT = """
 
 </exit_prompt>"""
 
-_FINAL_SYNTHESIS_PROMPT = """You generate the final answer without tools or retrieval.
-
-The input contains only the original user question and completed final slot memory. Use only facts in the slot memory, cover every explicit user request, and never expose slots, retrieval, evidence, drafts, or internal workflow.
-
-Output only valid XML. The root tag must be final_answer and it may contain one answerable tag and one unanswerable tag. Put unsupported parts in unanswerable. Do not add text outside XML, Markdown, or any other explanation."""
-
-
 def load_static_prompt() -> str:
     """Load the static system prompt from the markdown template file."""
     prompt_path = PROMPTS_DIR / "agentic_system.md"
@@ -42,23 +35,6 @@ def load_static_prompt() -> str:
 def get_exit_prompt() -> str:
     """Return the prompt appended when max_rounds is reached."""
     return _EXIT_PROMPT
-
-
-def get_final_synthesis_prompt() -> str:
-    """Return the static system prompt for the clean final synthesis call."""
-    return _FINAL_SYNTHESIS_PROMPT
-
-
-def format_final_synthesis_input(question: str, answer_slots: dict[str, dict]) -> str:
-    """Build the only dynamic input passed to the clean final synthesis call."""
-    return "\n".join(
-        [
-            "<user_question>",
-            escape(question),
-            "</user_question>",
-            format_slot_memory_xml(answer_slots, mode="final"),
-        ]
-    )
 
 
 def format_draft_memory(

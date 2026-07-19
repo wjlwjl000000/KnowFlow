@@ -2,7 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from knowflow.agentic_rag.models import (
     AgenticRAGContext,
@@ -68,7 +68,7 @@ def _slot(
 class TestAgenticRAGService:
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
-    def test_ask_regenerates_healthy_final_from_clean_slot_memory(
+    def test_ask_uses_agent_own_final_directly(
         self,
         mock_chat_openai,
         mock_create_agent,
@@ -92,7 +92,7 @@ class TestAgenticRAGService:
                 "source_pool": [
                     {
                         "chunk_id": "id_abc",
-                        "content": "raw source must stay outside the final prompt",
+                        "content": "lodging is 500",
                         "title": "Travel Policy",
                     }
                 ],
@@ -104,11 +104,6 @@ class TestAgenticRAGService:
             }
         )
         mock_create_agent.return_value = mock_agent
-        mock_llm.ainvoke = AsyncMock(
-            return_value=AIMessage(
-                content="<final_answer><answerable>clean final</answerable></final_answer>"
-            )
-        )
 
         service = AgenticRAGService(
             retrieval_service=mock_retrieval_service,
@@ -119,18 +114,16 @@ class TestAgenticRAGService:
 
         result = asyncio.run(service.ask("What is the lodging limit?"))
 
-        assert result.answerable == "clean final"
-        final_messages = mock_llm.ainvoke.call_args.args[0]
-        assert len(final_messages) == 2
-        assert isinstance(final_messages[0], SystemMessage)
-        assert isinstance(final_messages[1], HumanMessage)
-        assert "What is the lodging limit?" in final_messages[1].content
-        assert "lodging is 500" in final_messages[1].content
-        assert "raw source must stay outside the final prompt" not in final_messages[1].content
+        # Agent's own final should be used directly (no clean synthesis override)
+        assert result.answerable == "agent final"
+        # The service's llm should NOT be called separately (no synthesis call)
+        mock_llm.ainvoke.assert_not_called()
+        # Sources should still be attached from source_pool
+        assert result.sources == ["lodging is 500"]
 
     @patch("knowflow.agentic_rag.service.create_agent")
     @patch("knowflow.agentic_rag.service.ChatOpenAI")
-    def test_ask_skips_clean_final_when_required_slot_is_pending(
+    def test_ask_flags_pending_slot_in_unanswerable(
         self,
         mock_chat_openai,
         mock_create_agent,
@@ -166,8 +159,13 @@ class TestAgenticRAGService:
             retriever_config=MagicMock(),
         )
 
-        asyncio.run(service.ask("complex question"))
+        result = asyncio.run(service.ask("complex question"))
 
+        # Agent's answer is preserved
+        assert result.answerable == "partial answer"
+        # Health check appends pending slot and missing final_memory_read to unanswerable
+        assert "pending_slot" in (result.unanswerable or "")
+        # No separate LLM call should happen
         mock_llm.ainvoke.assert_not_called()
 
     @patch("knowflow.agentic_rag.service.create_agent")
