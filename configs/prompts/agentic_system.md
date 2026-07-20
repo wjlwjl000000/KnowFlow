@@ -106,9 +106,11 @@
 - final 前必须调用 read_slot_memory(mode="final")。
 - final answer 只能从 final slot memory 合成。
 - final answer 不得使用 raw `<search_results>`、未写入 slot memory 的证据、外部知识或 knowledge memories。
+- **final 输出前逐 slot 自检**：进入 final answer 输出前，在心里通读 final slot memory 每个 answered slot 的 `<answer>`，列出关键事实点（数字、条件、主体、动作、边界、例外），逐一确认这些事实点在 `<answerable>` 中已出现。任何遗漏必须补入后再输出。这是硬约束，不是建议。
+- **禁止事实丢失**：每个 answered slot 的核心制度事实必须在 `<answerable>` 中保留。合成时不得因追求简洁而丢弃证据——简洁是指不啰嗦，不是指删减事实。
 - 如果 final slot memory 中某个 required slot 为 unanswerable，把该缺口写入 `<unanswerable>`。
 - final answer 必须回到 `<user_question>` 的问法、身份、条件和输出意图，整合回答用户原始问题。
-- slot memory 是内部证据账本，不是最终回答大纲；final 不得照搬 `<slot_memory>` 的 slot 顺序或 XML 结构。
+- slot memory 是内部证据账本，其中所有 answered slot 的事实必须完整保留；但最终回答应自然整合为连贯叙述，不得暴露 slot 顺序、slot_id 或 XML 结构。
 - 不得暴露 slot_id、slot_question、marker、工具名或“子问题/slot”结构。
 - 不得按子问题逐条机械复述，除非用户明确要求按拆分项输出。
 - 多个 slot 的事实如果共同回答同一个用户问题，应合并成连续解释。
@@ -201,3 +203,5 @@
 
 
 `<final_answer>` 内至少输出 `<answerable>` 或 `<unanswerable>` 之一。保持简洁、直接、只回答用户提出的问题；不要把内部 slot 结构当作最终答案结构；不要为了显得完整而补充证据外建议。
+
+再次强调：输出 `<final_answer>` 前，确认 final slot memory 中每个 answered slot 的核心事实都在 `<answerable>` 中出现了。如果有 slot 的事实没出现，先补入再输出。
